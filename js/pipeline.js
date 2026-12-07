@@ -93,10 +93,27 @@
     if (!sub) return;
     sub.status = "llm";
     sub.error = "";
+    sub.reviewed = false;
+    // 清除手动覆盖分，以便按新指令重新评分
+    Object.values(sub.results || {}).forEach((r) => {
+      if (r && r.source === "llm") r.manualScore = undefined;
+    });
     await Store.saveSubmission(sub);
     emit(sub);
-    llmQueue.push(sub.id);
+    if (!llmQueue.includes(sub.id)) llmQueue.push(sub.id);
     pumpLlm();
+  }
+
+  /** 批量重跑整场考试的全部答卷 AI 识别/评分 */
+  async function retryAllLlm(examId) {
+    const subs = await Store.getSubmissions(examId);
+    let count = 0;
+    for (const sub of subs) {
+      if (sub.status === "error" && !sub.photoId) continue;
+      await retryLlm(sub.id);
+      count++;
+    }
+    return count;
   }
 
   function queueStats() {
@@ -258,13 +275,14 @@
         no: q.no,
         type: q.type,
         image: await blobToDataUrl(await Store.getImage(cropId)),
+        questionText: q.type === "essay" ? q.questionText : undefined,
         key: q.type === "essay" ? String(q.answer || "") : undefined,
         rubric: q.type === "essay" ? q.rubric : undefined,
         score: q.score,
       });
     }
     if (!items.length) return;
-    const rec = await LLM.recognizeHandwriting(items, settings);
+    const rec = await LLM.recognizeHandwriting(items, settings, exam.customPrompt || "");
 
     if (rec.name && !sub.name) {
       sub.name = rec.name.text;
@@ -285,6 +303,7 @@
       if (q.type === "essay") {
         res.llmScore = r.score;
         res.reason = r.reason;
+        res.breakdown = r.breakdown || [];
       }
     }
     await semanticPass(exam, sub, questions, settings);
@@ -315,7 +334,7 @@
   async function runFreePage(exam, sub, questions, settings) {
     const photo = await Store.getImage(sub.photoId);
     const url = await blobToDataUrl(await shrinkBlob(photo, 2000, 0.85));
-    const rec = await LLM.recognizeWholePage([url], questions, settings);
+    const rec = await LLM.recognizeWholePage([url], questions, settings, exam.customPrompt || "");
     if (rec.studentId) sub.studentId = rec.studentId;
     const roster = parseRoster(exam.roster);
     if (sub.studentId && roster[sub.studentId]) {
@@ -338,6 +357,7 @@
       if (q.type === "essay") {
         res.llmScore = r.score;
         res.reason = r.reason;
+        res.breakdown = r.breakdown || [];
       }
     });
     await semanticPass(exam, sub, questions, settings);
@@ -412,5 +432,5 @@
     return subs.length;
   }
 
-  window.Pipeline = { addPhotos, resume, retry, retryLlm, regrade, regradeAll, queueStats, parseRoster, blobToDataUrl };
+  window.Pipeline = { addPhotos, resume, retry, retryLlm, retryAllLlm, regrade, regradeAll, queueStats, parseRoster, blobToDataUrl };
 })();

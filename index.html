@@ -29,14 +29,24 @@
       </div>
 
       <div class="hero-actions">
-        <button class="hero-card primary" id="homeNewExamBtn">
-          <span class="hc-title">+ 新建试卷</span>
-          <span class="hc-sub">配题型 · 出答题卡 · 录答案</span>
+        <button class="hero-card primary" id="homeScanBlankBtn">
+          <span class="hc-title">📷 扫描空卷建卷</span>
+          <span class="hc-sub">拍空白试卷 · 自动拆题与出细则</span>
         </button>
-        <button class="hero-card" data-nav="settings">
-          <span class="hc-title">大模型接口</span>
-          <span class="hc-sub" id="homeLlmState">未配置（仅离线涂卡）</span>
+        <button class="hero-card" id="homeNewExamBtn">
+          <span class="hc-title">+ 手动新建试卷</span>
+          <span class="hc-sub">自定义题型 · 打印答题卡</span>
         </button>
+      </div>
+      <div class="card card-pad" style="margin-bottom: 14px; padding: 12px 14px; cursor: pointer" data-nav="settings">
+        <div class="row">
+          <div>
+            <div style="font-size: 14px; font-weight: 700">大模型接口</div>
+            <div class="hint" style="margin-top: 2px" id="homeLlmState">未配置（仅离线涂卡）</div>
+          </div>
+          <div class="spacer"></div>
+          <span class="badge badge-info">配置 ›</span>
+        </div>
       </div>
 
       <div class="section-head">
@@ -59,6 +69,20 @@
       <div class="topbar">
         <button class="icon-btn" id="edBackBtn" aria-label="返回">←</button>
         <h1 class="topbar-title" id="edTitle">新建试卷</h1>
+      </div>
+
+      <div class="card card-pad" style="margin-bottom: 12px; border: 1.5px solid var(--accent-soft)">
+        <div class="row" style="margin-bottom: 8px">
+          <div style="font-size: 15px; font-weight: 700">📷 自动扫描空白试卷</div>
+          <div class="spacer"></div>
+          <span class="badge badge-info">AI 自动拆题</span>
+        </div>
+        <div class="form-row" style="margin-bottom: 8px">
+          <input type="text" id="edBlankHint" placeholder="可选要求：例如“问答题每题10分，只要主干要点”" />
+        </div>
+        <button type="button" class="btn btn-primary btn-block btn-sm" id="edScanBlankBtn">拍照 / 选择空白试卷照片（支持多页）</button>
+        <input type="file" id="edBlankFile" accept="image/*" multiple hidden />
+        <div class="hint" id="edBlankStatus">拍一张空白试卷，AI 自动识别题型、题干、参考答案与问答题采分点，一键生成试卷。</div>
       </div>
 
       <div class="card card-pad">
@@ -113,6 +137,14 @@
           </div>
           <input type="checkbox" class="toggle" id="edSemanticFill" />
         </div>
+      </div>
+
+      <div class="section-head">
+        <h2 class="section-title">自定义阅卷指令（可选，也可随时在指令对话框修改）</h2>
+      </div>
+      <div class="card card-pad">
+        <textarea class="field" id="edCustomPrompt" placeholder="例如：&#10;1. 问答题答出核心意思即可给分，错别字不扣分&#10;2. 论述题未举例说明扣 2 分"></textarea>
+        <div class="hint">此指令会在批改每一份手写问答题时发给 AI 严格遵守。</div>
       </div>
 
       <div class="section-head">
@@ -195,9 +227,10 @@
         <button class="btn btn-primary btn-sm" id="exCamBtn">📷 批量连拍</button>
         <button class="btn btn-primary btn-sm" id="exUploadBtn">🖼 相册批量选图</button>
         <button class="btn btn-secondary btn-sm" id="exSheetBtn">🖨 打印答题卡</button>
-        <button class="btn btn-secondary btn-sm" id="exAnsBtn">✓ 标准答案</button>
+        <button class="btn btn-secondary btn-sm" id="exAnsBtn">✓ 标准答案与细则</button>
+        <button class="btn btn-secondary btn-sm" id="exCmdBtn">💬 AI 阅卷指令</button>
         <button class="btn btn-secondary btn-sm" id="exStatsBtn">📊 错题统计</button>
-        <button class="btn btn-secondary btn-sm" id="exExportBtn">⬇ 导出成绩单</button>
+        <button class="btn btn-secondary btn-sm" id="exExportBtn" style="grid-column: span 2">⬇ 导出 Excel 成绩单</button>
       </div>
       <input type="file" id="exFileInput" accept="image/*" multiple hidden />
 
@@ -412,6 +445,31 @@
       </div>
       <div class="zoom-body">
         <img id="zoomImg" alt="答卷预览" />
+      </div>
+    </div>
+
+    <!-- ================= 浮动 AI 指令按钮 ================= -->
+    <button type="button" class="fab-cmd" id="fabCmdBtn" aria-label="打开 AI 指令对话框">💬 指令</button>
+
+    <!-- ================= AI 阅卷指令对话框 ================= -->
+    <div class="cmd-backdrop" id="cmdModal">
+      <div class="cmd-drawer">
+        <div class="cmd-head">
+          <div>
+            <div class="cmd-head-title">💬 AI 阅卷指令对话框</div>
+            <div class="cmd-ctx" id="cmdCtxLabel">当前试卷</div>
+          </div>
+          <div class="spacer"></div>
+          <button type="button" class="btn btn-secondary btn-xs" id="cmdClearBtn">清空</button>
+          <button type="button" class="btn btn-secondary btn-xs" id="cmdCloseBtn">关闭</button>
+        </div>
+        <div class="cmd-active-prompt" id="cmdActivePrompt" style="display: none"></div>
+        <div class="cmd-msgs" id="cmdMsgs"></div>
+        <div class="cmd-chips" id="cmdChips"></div>
+        <div class="cmd-input-bar">
+          <input type="text" id="cmdInput" placeholder="输入评分指令、改分要求或学情提问…" />
+          <button type="button" class="btn btn-primary btn-sm" id="cmdSendBtn">发送</button>
+        </div>
       </div>
     </div>
 

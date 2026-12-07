@@ -34,7 +34,7 @@
     tf: { label: "判断题", objective: true },
     fill: { label: "填空题", objective: false, defaultBox: 12 },
     calc: { label: "计算题", objective: false, defaultBox: 30 },
-    essay: { label: "简答题", objective: false, defaultBox: 45 },
+    essay: { label: "问答题", objective: false, defaultBox: 45 },
   };
 
   const LETTERS = ["A", "B", "C", "D", "E", "F"];
@@ -63,6 +63,7 @@
           options: sec.type === "tf" ? 2 : Math.max(2, Math.min(5, sec.options || 4)),
           score: Number(sec.score) || 0,
           boxHeight: Number(sec.boxHeight) || info.defaultBox || 0,
+          questionText: (exam.questionTexts || {})[no] ?? "",
           answer: (exam.answers || {})[no] ?? "",
           rubric: (exam.rubrics || {})[no] ?? "",
         });

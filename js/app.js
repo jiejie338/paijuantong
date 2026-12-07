@@ -79,8 +79,10 @@
   }
   async function renderRoute() {
     closeCamera(true);
+    closeCmdModal();
     route = parseHash();
     SCREENS.forEach((s) => $("screen-" + s).classList.toggle("active", s === route.name));
+    $("fabCmdBtn").classList.toggle("show", ["exam", "review", "answers", "stats"].includes(route.name));
     window.scrollTo(0, 0);
     if (route.name === "home") await renderHome();
     else if (route.name === "editor") await renderEditor(route.param || null);
@@ -96,7 +98,17 @@
   document.querySelectorAll("[data-nav]").forEach((el) => el.addEventListener("click", () => go(el.dataset.nav)));
 
   // ================= 首页 =================
+  let autoTriggerBlankScan = false;
   $("homeNewExamBtn").addEventListener("click", () => go("editor"));
+  $("homeScanBlankBtn").addEventListener("click", () => {
+    if (!LLM.isConfigured()) {
+      toast("扫描空卷需先配置大模型接口，已为你打开设置");
+      go("settings");
+      return;
+    }
+    autoTriggerBlankScan = true;
+    go("editor");
+  });
 
   async function renderHome() {
     const settings = Store.getSettings();
@@ -135,6 +147,9 @@
   // ================= 新建 / 编辑试卷 =================
   let editingExam = null;
   let editorSections = [];
+  let editorQuestionTexts = {};
+  let editorAnswers = {};
+  let editorRubrics = {};
 
   function defaultSections() {
     return [
@@ -156,11 +171,64 @@
     $("edIdDigits").value = editingExam?.idDigits ?? 4;
     $("edMultiPartial").checked = (editingExam?.options?.multiRule ?? "partial") !== "strict";
     $("edSemanticFill").checked = !!editingExam?.options?.semanticFill;
+    $("edCustomPrompt").value = editingExam?.customPrompt || "";
     $("edRoster").value = editingExam?.roster || "";
+    $("edBlankHint").value = "";
+    $("edBlankStatus").textContent = "拍一张空白试卷，AI 自动识别题型、题干、参考答案与问答题采分点，一键生成试卷。";
     editorSections = editingExam?.sections ? JSON.parse(JSON.stringify(editingExam.sections)) : defaultSections();
+    editorQuestionTexts = { ...(editingExam?.questionTexts || {}) };
+    editorAnswers = { ...(editingExam?.answers || {}) };
+    editorRubrics = { ...(editingExam?.rubrics || {}) };
     $("edIdRow").style.display = $("edMode").value === "sheet" ? "" : "none";
     renderEditorSections();
+    if (autoTriggerBlankScan) {
+      autoTriggerBlankScan = false;
+      setTimeout(() => $("edBlankFile").click(), 120);
+    }
   }
+
+  // 自动扫描空白试卷建卷
+  $("edScanBlankBtn").addEventListener("click", () => {
+    if (!LLM.isConfigured()) {
+      toast("请先到“设置”里配置大模型接口");
+      return;
+    }
+    $("edBlankFile").click();
+  });
+  $("edBlankFile").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    if (!files.length) return;
+    const st = $("edBlankStatus");
+    const btn = $("edScanBlankBtn");
+    btn.disabled = true;
+    st.textContent = `正在扫描 ${files.length} 页空白试卷，AI 正在拆解题型、题干与评分细则…`;
+    try {
+      const urls = [];
+      for (const f of files) {
+        const c = await OMR.toCanvas(f, 2000);
+        urls.push(await Pipeline.blobToDataUrl(await OMR.canvasToBlob(c, "image/jpeg", 0.88)));
+      }
+      const parsed = await LLM.parseBlankExam(urls, $("edBlankHint").value.trim());
+      $("edName").value = parsed.title;
+      // 扫描普通纸质空卷默认切为整页模式，方便直接拍学生原卷批改（也可手动切回答题卡模式）
+      $("edMode").value = "free";
+      $("edIdRow").style.display = "none";
+      editorSections = parsed.sections;
+      editorQuestionTexts = parsed.questionTexts;
+      editorAnswers = parsed.answers;
+      editorRubrics = parsed.rubrics;
+      renderEditorSections();
+      const essayCnt = Layout.expandQuestions(buildDraftExam()).filter((q) => q.type === "essay").length;
+      st.textContent = `✓ 已自动识别 ${parsed.count} 道题（含 ${essayCnt} 道问答题），参考答案与采分点已生成，请核对后点底部“保存”。`;
+      toast(`空卷扫描成功：识别出 ${parsed.count} 题`);
+    } catch (err) {
+      st.textContent = "✗ 空卷扫描失败：" + (err.message || err);
+      toast("空卷扫描失败");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   $("edMode").addEventListener("change", () => {
     $("edIdRow").style.display = $("edMode").value === "sheet" ? "" : "none";
@@ -238,9 +306,11 @@
         partialRatio: 0.5,
         semanticFill: $("edSemanticFill").checked,
       },
+      customPrompt: $("edCustomPrompt").value.trim(),
       roster: $("edRoster").value.trim(),
-      answers: editingExam?.answers || {},
-      rubrics: editingExam?.rubrics || {},
+      questionTexts: editorQuestionTexts,
+      answers: editorAnswers,
+      rubrics: editorRubrics,
     };
   }
 
@@ -268,12 +338,14 @@
 
   // ================= 标准答案录入 =================
   let ansExam = null;
+  let draftQuestionTexts = {};
   let draftAnswers = {};
   let draftRubrics = {};
 
   async function renderAnswers(examId) {
     ansExam = await Store.getExam(examId);
     if (!ansExam) return go("home");
+    draftQuestionTexts = { ...(ansExam.questionTexts || {}) };
     draftAnswers = { ...(ansExam.answers || {}) };
     draftRubrics = { ...(ansExam.rubrics || {}) };
     $("ansPhotoOmrBtn").style.display = ansExam.mode === "sheet" ? "" : "none";
@@ -287,13 +359,14 @@
     qs.forEach((q) => {
       const info = Layout.TYPE_INFO[q.type];
       const val = String(draftAnswers[q.no] ?? "");
+      const stem = String(draftQuestionTexts[q.no] ?? "");
       const row = document.createElement("div");
       row.className = "ans-row";
       let inputHtml = "";
       if (q.type === "single" || q.type === "multi" || q.type === "tf") {
         const labels = Layout.optionLabels(q);
         const cur = q.type === "tf" ? Grader.normTF(val) : Grader.normChoice(val);
-        inputHtml = `<div class="opt-pills" data-no="${q.no}" data-type="${q.type}">
+        inputHtml = `${stem ? `<div class="q-stem">${esc(stem)}</div>` : ""}<div class="opt-pills" data-no="${q.no}" data-type="${q.type}">
           ${labels
             .map((opt) => {
               const active = cur.includes(opt) ? "active" : "";
@@ -304,11 +377,12 @@
         </div>`;
       } else if (q.type === "essay") {
         inputHtml = `
+          <input type="text" data-stem="${q.no}" value="${esc(stem)}" placeholder="原题题干（扫描空卷会自动提取，也可手填）" style="margin-bottom:6px" />
           <textarea class="field" data-ans="${q.no}" placeholder="输入参考答案要点…">${esc(val)}</textarea>
-          <input type="text" data-rub="${q.no}" value="${esc(draftRubrics[q.no] || "")}" placeholder="评分细则（可选，如：答出3点每点2分）" style="margin-top:6px" />
+          <input type="text" data-rub="${q.no}" value="${esc(draftRubrics[q.no] || "")}" placeholder="采分点评分细则（如：要点1 5分；要点2 5分）" style="margin-top:6px" />
         `;
       } else {
-        inputHtml = `<input type="text" data-ans="${q.no}" value="${esc(val)}" placeholder="输入标准答案（多个等价答案用 | 分隔，如 0.5|1/2）" />`;
+        inputHtml = `${stem ? `<div class="q-stem">${esc(stem)}</div>` : ""}<input type="text" data-ans="${q.no}" value="${esc(val)}" placeholder="输入标准答案（多个等价答案用 | 分隔，如 0.5|1/2）" />`;
       }
       row.innerHTML = `
         <div class="ans-head">
@@ -338,6 +412,9 @@
         const cur = draftAnswers[no] || "";
         box.querySelectorAll(".opt-pill").forEach((b) => b.classList.toggle("active", cur.includes(b.dataset.opt)));
       });
+    });
+    wrap.querySelectorAll("[data-stem]").forEach((el) => {
+      el.addEventListener("input", () => (draftQuestionTexts[el.dataset.stem] = el.value));
     });
     wrap.querySelectorAll("[data-ans]").forEach((el) => {
       el.addEventListener("input", () => (draftAnswers[el.dataset.ans] = el.value));
@@ -415,6 +492,7 @@
   });
 
   async function saveAnswers() {
+    ansExam.questionTexts = draftQuestionTexts;
     ansExam.answers = draftAnswers;
     ansExam.rubrics = draftRubrics;
     await Store.saveExam(ansExam);
@@ -506,6 +584,7 @@
 
   $("exEditBtn").addEventListener("click", () => go("editor", hubExam.id));
   $("exAnsBtn").addEventListener("click", () => go("answers", hubExam.id));
+  $("exCmdBtn").addEventListener("click", () => openCmdModal());
   $("exStatsBtn").addEventListener("click", () => go("stats", hubExam.id));
   $("exSheetBtn").addEventListener("click", () => (location.href = `sheet.html?exam=${encodeURIComponent(hubExam.id)}`));
   $("exDeleteBtn").addEventListener("click", async () => {
@@ -828,18 +907,44 @@
         `;
       } else {
         const confTxt = r.confidence != null ? ` · 置信度 ${Math.round(r.confidence * 100)}%` : "";
+        const stemHtml = q.questionText ? `<div class="q-stem"><b>题目：</b>${esc(q.questionText)}</div>` : "";
+        const bdHtml =
+          Array.isArray(r.breakdown) && r.breakdown.length
+            ? `<div class="breakdown-list">${r.breakdown
+                .map(
+                  (bd) => `
+              <div class="bd-item">
+                <div class="bd-head">
+                  <span class="bd-dot ${bd.hit ? "hit" : "miss"}"></span>
+                  <span>${esc(bd.criterion)}</span>
+                  <div class="spacer"></div>
+                  <span>${bd.score}${bd.max ? "/" + bd.max : ""}分</span>
+                </div>
+                ${bd.evidence ? `<div class="bd-ev">${esc(bd.evidence)}</div>` : ""}
+              </div>`,
+                )
+                .join("")}</div>`
+            : "";
+        const txtField =
+          q.type === "essay"
+            ? `<textarea class="field" data-txt="${q.no}" placeholder="识别到的手写作答（可手动更正）">${esc(r.answer || "")}</textarea>`
+            : `<input type="text" data-txt="${q.no}" value="${esc(r.answer || "")}" placeholder="识别到的学生作答（可手动更正）" />`;
         editHtml = `
+          ${stemHtml}
           ${cropHtml}
-          <div class="hint">标准答案：<b>${esc(q.answer || "未设")}</b>${confTxt}</div>
-          ${r.reason ? `<div class="hint" style="color:var(--text-primary)">AI 说明：${esc(r.reason)}</div>` : ""}
+          <div class="hint">参考答案：<b>${esc(q.answer || "未设")}</b>${confTxt}</div>
+          ${q.rubric ? `<div class="hint">评分要点：${esc(q.rubric)}</div>` : ""}
+          ${bdHtml}
+          ${r.reason ? `<div class="hint" style="color:var(--text-primary);margin-top:6px">AI 评语：${esc(r.reason)}</div>` : ""}
           <div class="form-row" style="margin-top:8px;margin-bottom:4px">
-            <input type="text" data-txt="${q.no}" value="${esc(r.answer || "")}" placeholder="识别到的学生作答（可手动更正）" />
+            ${txtField}
           </div>
           <div class="score-quick" data-sq="${q.no}">
             <button type="button" class="btn btn-secondary btn-xs" data-set="0">0分</button>
             ${q.score >= 2 ? `<button type="button" class="btn btn-secondary btn-xs" data-set="${Grader.round2(q.score / 2)}">半分(${Grader.round2(q.score / 2)})</button>` : ""}
             <button type="button" class="btn btn-secondary btn-xs" data-set="${q.score}">满分(${q.score})</button>
             <input type="number" step="0.5" min="0" max="${q.score}" data-sc="${q.no}" value="${r.score ?? 0}" />
+            ${q.type === "essay" ? `<button type="button" class="btn btn-ghost btn-xs" data-ask="${q.no}">💬 指令重评</button>` : ""}
           </div>
         `;
       }
@@ -884,7 +989,7 @@
       });
     });
 
-    wrap.querySelectorAll("input[data-txt]").forEach((inp) => {
+    wrap.querySelectorAll("[data-txt]").forEach((inp) => {
       inp.addEventListener("change", async () => {
         const r = revSub.results[inp.dataset.txt];
         r.answer = inp.value.trim();
@@ -898,6 +1003,11 @@
     wrap.querySelectorAll(".score-quick").forEach((box) => {
       const no = Number(box.dataset.sq);
       box.addEventListener("click", async (e) => {
+        const ask = e.target.closest("[data-ask]");
+        if (ask) {
+          openCmdModal(`请重新评估第 ${no} 题：`);
+          return;
+        }
         const btn = e.target.closest("[data-set]");
         if (!btn) return;
         revSub.results[no].manualScore = Number(btn.dataset.set);
@@ -1094,6 +1204,270 @@
     await Store.clearAll();
     toast("本地数据已清空");
     go("home");
+  });
+
+  // ================= AI 阅卷指令对话框 =================
+  let cmdBusy = false;
+
+  async function currentCmdContext() {
+    let examId = null;
+    if (route.name === "exam") examId = hubExam?.id || route.param;
+    else if (route.name === "review") examId = revExam?.id || route.param.split("/")[0];
+    else if (route.name === "answers") examId = ansExam?.id || route.param;
+    else if (route.name === "stats") examId = statExam?.id || route.param;
+    const exam = examId ? await Store.getExam(examId) : null;
+    const sub = route.name === "review" && revSub ? await Store.getSubmission(revSub.id) : null;
+    return { exam, sub };
+  }
+
+  async function openCmdModal(prefill = "") {
+    const { exam, sub } = await currentCmdContext();
+    if (!exam) return toast("请先打开一份试卷");
+    $("cmdCtxLabel").textContent = sub
+      ? `当前答卷 · ${sub.name || "未命名"}（${sub.total ?? 0}/${sub.full ?? 0}分）`
+      : `当前试卷 · ${exam.title}`;
+    renderCmdPromptBar(exam);
+    renderCmdMessages(exam);
+    renderCmdChips(!!sub);
+    $("cmdModal").classList.add("open");
+    if (prefill) {
+      $("cmdInput").value = prefill;
+      $("cmdInput").focus();
+    }
+  }
+
+  function closeCmdModal() {
+    $("cmdModal").classList.remove("open");
+  }
+
+  function renderCmdPromptBar(exam) {
+    const bar = $("cmdActivePrompt");
+    if (exam.customPrompt) {
+      bar.style.display = "block";
+      bar.innerHTML = `<b>当前全局评分指令：</b>${esc(exam.customPrompt)}`;
+    } else {
+      bar.style.display = "none";
+    }
+  }
+
+  function renderCmdMessages(exam) {
+    const box = $("cmdMsgs");
+    box.innerHTML = "";
+    const hist = exam.cmdHistory || [];
+    if (!hist.length) {
+      const welcome = document.createElement("div");
+      welcome.className = "cmd-bubble assistant";
+      welcome.textContent =
+        "你好！你可以直接向我下达阅卷指令，例如：\n" +
+        "• 「问答题放宽口径，答出核心意思就给分，错别字不扣分」\n" +
+        "• 「把第 12 题评分细则改成 2 个要点各 5 分，并重批全班」\n" +
+        "• 「这个学生第 12 题大意正确，改判为 8 分」\n" +
+        "• 「总结全班问答题的主要失分原因」";
+      box.appendChild(welcome);
+    } else {
+      hist.forEach((m) => {
+        const div = document.createElement("div");
+        div.className = "cmd-bubble " + (m.role === "user" ? "user" : "assistant");
+        div.textContent = m.text;
+        if (Array.isArray(m.applied) && m.applied.length) {
+          const log = document.createElement("div");
+          log.className = "cmd-actions-log";
+          m.applied.forEach((a) => {
+            const tag = document.createElement("div");
+            tag.className = "cmd-act-tag";
+            tag.textContent = "✓ " + a;
+            log.appendChild(tag);
+          });
+          div.appendChild(log);
+        }
+        box.appendChild(div);
+      });
+    }
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function renderCmdChips(inReview) {
+    const chips = inReview
+      ? [
+          "问答题放宽口径，意思相近即给分，并重批当前答卷",
+          "错别字不扣分，更新为全局指令",
+          "给这位同学写一段简短学习评语",
+        ]
+      : [
+          "问答题放宽口径：意思相近即给分，错别字不扣分",
+          "严格按采分点扣分，未提及关键术语不得分",
+          "按最新指令重新批改全部答卷",
+          "总结全班问答题主要失分点",
+        ];
+    const wrap = $("cmdChips");
+    wrap.innerHTML = "";
+    chips.forEach((txt) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "cmd-chip";
+      b.textContent = txt;
+      b.addEventListener("click", () => {
+        $("cmdInput").value = txt;
+        sendCmdMessage();
+      });
+      wrap.appendChild(b);
+    });
+  }
+
+  async function sendCmdMessage() {
+    if (cmdBusy) return;
+    const text = $("cmdInput").value.trim();
+    if (!text) return;
+    if (!LLM.isConfigured()) {
+      toast("请先到“设置”里配置大模型接口");
+      return;
+    }
+    const { exam, sub } = await currentCmdContext();
+    if (!exam) return;
+
+    cmdBusy = true;
+    $("cmdSendBtn").disabled = true;
+    $("cmdInput").value = "";
+
+    exam.cmdHistory = [...(exam.cmdHistory || []), { role: "user", text }].slice(-30);
+    renderCmdMessages(exam);
+
+    const thinking = document.createElement("div");
+    thinking.className = "cmd-bubble assistant";
+    thinking.textContent = "正在理解并执行指令…";
+    $("cmdMsgs").appendChild(thinking);
+    $("cmdMsgs").scrollTop = $("cmdMsgs").scrollHeight;
+
+    try {
+      const subs = sub ? [] : await Store.getSubmissions(exam.id);
+      // 若在复核页且指令提到看图/重评/某题，附带手写图或整页原图供大模型复看
+      const images = [];
+      if (sub && /(重评|重看|看图|笔迹|原图|第\s*\d+\s*题)/.test(text)) {
+        const m = text.match(/第\s*(\d+)\s*题/);
+        const targetNo = m ? Number(m[1]) : null;
+        if (targetNo && sub.crops?.[targetNo]) {
+          const blob = await Store.getImage(sub.crops[targetNo]);
+          if (blob) images.push(await Pipeline.blobToDataUrl(blob));
+        } else if (sub.photoId) {
+          const blob = await Store.getImage(sub.photoId);
+          if (blob) images.push(await Pipeline.blobToDataUrl(blob));
+        }
+      }
+
+      const res = await LLM.runCommand({
+        instruction: text,
+        exam,
+        sub,
+        subs,
+        history: exam.cmdHistory.slice(0, -1),
+        images,
+      });
+
+      const applied = [];
+      let examDirty = false;
+      let subDirty = false;
+      const questions = Layout.expandQuestions(exam);
+
+      for (const act of res.actions || []) {
+        if (!act || !act.type) continue;
+        if (act.type === "update_prompt" && act.prompt !== undefined) {
+          exam.customPrompt = String(act.prompt || "").trim();
+          examDirty = true;
+          applied.push(exam.customPrompt ? "已更新全局评分指令" : "已清空全局评分指令");
+        } else if (act.type === "update_rubric" && act.no) {
+          const no = Number(act.no);
+          if (act.rubric !== undefined) {
+            exam.rubrics = { ...(exam.rubrics || {}), [no]: String(act.rubric).trim() };
+            examDirty = true;
+            applied.push(`已更新第 ${no} 题评分细则`);
+          }
+          if (act.answer !== undefined && String(act.answer).trim()) {
+            exam.answers = { ...(exam.answers || {}), [no]: String(act.answer).trim() };
+            examDirty = true;
+            applied.push(`已更新第 ${no} 题参考答案`);
+          }
+        } else if (act.type === "set_score" && sub && act.no) {
+          const no = Number(act.no);
+          const q = questions.find((x) => x.no === no);
+          if (q) {
+            const sc = Math.max(0, Math.min(q.score, Number(act.score) || 0));
+            const r = sub.results[no] || (sub.results[no] = { answer: "", status: "ok" });
+            r.manualScore = sc;
+            if (act.reason) r.reason = String(act.reason);
+            subDirty = true;
+            applied.push(`已修改第 ${no} 题得分 → ${sc}/${q.score} 分`);
+          }
+        } else if (act.type === "regrade_current" && sub) {
+          if (examDirty) {
+            await Store.saveExam(exam);
+            examDirty = false;
+          }
+          await Pipeline.retryLlm(sub.id);
+          applied.push("已按最新指令重新提交当前答卷 AI 评分");
+        } else if (act.type === "regrade_all") {
+          if (examDirty) {
+            await Store.saveExam(exam);
+            examDirty = false;
+          }
+          const n = await Pipeline.retryAllLlm(exam.id);
+          applied.push(`已按最新指令重批全班 ${n} 份答卷`);
+        }
+      }
+
+      exam.cmdHistory = [...exam.cmdHistory, { role: "assistant", text: res.reply, applied }].slice(-30);
+      await Store.saveExam(exam);
+
+      if (subDirty && sub) {
+        Pipeline.regrade(exam, sub);
+        await Store.saveSubmission(sub);
+      }
+
+      // 同步刷新背后界面
+      if (route.name === "exam" && hubExam?.id === exam.id) {
+        hubExam = exam;
+        await refreshHubList();
+      } else if (route.name === "review" && revExam?.id === exam.id && revSub) {
+        revExam = exam;
+        if (subDirty) revSub = sub;
+        await renderReview(exam.id, revSub.id);
+      } else if (route.name === "answers" && ansExam?.id === exam.id) {
+        await renderAnswers(exam.id);
+      }
+
+      renderCmdPromptBar(exam);
+      renderCmdMessages(exam);
+      if (subDirty && sub) {
+        $("cmdCtxLabel").textContent = `当前答卷 · ${sub.name || "未命名"}（${sub.total ?? 0}/${sub.full ?? 0}分）`;
+      }
+    } catch (e) {
+      exam.cmdHistory = [...exam.cmdHistory, { role: "assistant", text: "执行失败：" + (e.message || e) }].slice(-30);
+      await Store.saveExam(exam);
+      renderCmdMessages(exam);
+    } finally {
+      cmdBusy = false;
+      $("cmdSendBtn").disabled = false;
+    }
+  }
+
+  $("fabCmdBtn").addEventListener("click", () => openCmdModal());
+  $("cmdCloseBtn").addEventListener("click", closeCmdModal);
+  $("cmdModal").addEventListener("click", (e) => {
+    if (e.target === $("cmdModal")) closeCmdModal();
+  });
+  $("cmdSendBtn").addEventListener("click", sendCmdMessage);
+  $("cmdInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendCmdMessage();
+    }
+  });
+  $("cmdClearBtn").addEventListener("click", async () => {
+    const { exam } = await currentCmdContext();
+    if (!exam) return;
+    exam.cmdHistory = [];
+    await Store.saveExam(exam);
+    renderCmdMessages(exam);
+    toast("对话记录已清空");
   });
 
   // 启动

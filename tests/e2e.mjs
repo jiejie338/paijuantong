@@ -36,7 +36,42 @@ const mockLlm = http.createServer(async (req, res) => {
     : String(userMsg.content);
 
   let reply = "正常";
-  if (textParts.includes("标准答案")) {
+  if (textParts.includes("空白试卷")) {
+    // 模拟自动扫描空卷
+    reply = JSON.stringify({
+      title: "高一生物问答题测验",
+      questions: [
+        { no: 1, type: "single", options: 4, score: 4, questionText: "细胞呼吸的主要场所是？", answer: "B", rubric: "" },
+        {
+          no: 2,
+          type: "essay",
+          options: 0,
+          score: 10,
+          questionText: "简述光合作用的两个阶段及其能量转化过程。",
+          answer: "光反应将光能转化为ATP中活跃化学能；暗反应将活跃化学能转化为有机物中稳定化学能。",
+          rubric: "要点1：光反应能量转化（5分）；要点2：暗反应能量转化（5分）",
+        },
+        {
+          no: 3,
+          type: "essay",
+          options: 0,
+          score: 6,
+          questionText: "说明酶具有高效性的原因。",
+          answer: "酶能显著降低化学反应的活化能。",
+          rubric: "答出显著降低活化能得满分6分",
+        },
+      ],
+    });
+  } else if (textParts.includes("【老师指令】")) {
+    // 模拟 AI 阅卷指令对话框执行
+    reply = JSON.stringify({
+      reply: "已将“错别字不扣分，核心意思正确即给分”保存为本试卷全局评分指令，并将第 2 题得分调整为 8 分。",
+      actions: [
+        { type: "update_prompt", prompt: "问答题错别字不扣分，核心意思正确即给分" },
+        { type: "set_score", no: 2, score: 8, reason: "按放宽口径改判为 8 分" },
+      ],
+    });
+  } else if (textParts.includes("标准答案") && !textParts.includes("作答试卷")) {
     // 模拟拍照提取标准答案页
     reply = JSON.stringify({
       answers: {
@@ -54,24 +89,60 @@ const mockLlm = http.createServer(async (req, res) => {
         12: "光合作用将光能转化为化学能并释放氧气",
       },
     });
+  } else if (textParts.includes("作答试卷")) {
+    // 模拟整页模式手写问答题评分
+    reply = JSON.stringify({
+      name: "王五",
+      studentId: "0201",
+      answers: {
+        1: { text: "B", confidence: 0.98, score: null, reason: "", breakdown: [] },
+        2: {
+          text: "光反应把光能变成ATP能量，暗反应合成糖类",
+          confidence: 0.91,
+          score: 7,
+          reason: "光反应答对，暗反应未明确写稳定化学能",
+          breakdown: [
+            { criterion: "光反应能量转化", hit: true, score: 5, max: 5, evidence: "写出光能变成ATP能量" },
+            { criterion: "暗反应能量转化", hit: false, score: 2, max: 5, evidence: "只写合成糖类，未提稳定化学能" },
+          ],
+        },
+        3: {
+          text: "酶可以大幅降低反应活化能",
+          confidence: 0.95,
+          score: 6,
+          reason: "要点完整准确",
+          breakdown: [{ criterion: "显著降低活化能", hit: true, score: 6, max: 6, evidence: "写出大幅降低反应活化能" }],
+        },
+      },
+    });
   } else if (textParts.includes("作答框")) {
     // 模拟手写框识别：按调用顺序分别返回学生1（张三）和学生2（李四）的手写转写
     hwCallIdx++;
     if (hwCallIdx === 1) {
       reply = JSON.stringify({
         items: [
-          { id: "q9", text: "1/2", confidence: 0.96, score: null, reason: "" }, // 数值等价 0.5
+          { id: "q9", text: "1/2", confidence: 0.96, score: null, reason: "" },
           { id: "q10", text: "北京", confidence: 0.95, score: null, reason: "" },
-          { id: "q11", text: "x = 12", confidence: 0.92, score: null, reason: "" }, // 去前缀等价 12
-          { id: "q12", text: "把光能变成化学能", confidence: 0.9, score: 7, reason: "答出能量转化，未答出释放氧气，扣3分" },
+          { id: "q11", text: "x = 12", confidence: 0.92, score: null, reason: "" },
+          {
+            id: "q12",
+            text: "把光能变成化学能",
+            confidence: 0.9,
+            score: 7,
+            reason: "答出能量转化，未答出释放氧气，扣3分",
+            breakdown: [
+              { criterion: "光能转化为化学能", hit: true, score: 7, max: 7, evidence: "学生写出把光能变成化学能" },
+              { criterion: "释放氧气", hit: false, score: 0, max: 3, evidence: "未提及释放氧气" },
+            ],
+          },
         ],
       });
     } else {
       reply = JSON.stringify({
         items: [
-          { id: "q9", text: "50%", confidence: 0.94, score: null, reason: "" }, // 百分数等价 0.5
-          { id: "q10", text: "上海", confidence: 0.91, score: null, reason: "" }, // 错误
-          { id: "q11", text: "13", confidence: 0.88, score: null, reason: "" }, // 错误
+          { id: "q9", text: "50%", confidence: 0.94, score: null, reason: "" },
+          { id: "q10", text: "上海", confidence: 0.91, score: null, reason: "" },
+          { id: "q11", text: "13", confidence: 0.88, score: null, reason: "" },
           { id: "q12", text: "吸收二氧化碳放出氧气", confidence: 0.85, score: 5, reason: "答出氧气，未提能量转化" },
         ],
       });
@@ -369,7 +440,54 @@ try {
   await page.waitForFunction(() => document.querySelector("#ansImportStatus").textContent.includes("已从答题卡导入 8 道客观题答案"), { timeout: 20000 });
   console.log("✓ 离线扫标准答题卡导入客观题答案通过");
 
-  console.log(`\n🎉 全部端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
+  // ---------- 12. 新功能验证：自动扫描空白试卷建卷 ----------
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#editor`);
+  await page.waitForSelector("#screen-editor.active");
+  await page.fill("#edBlankHint", "问答题按采分点拆解");
+  await page.setInputFiles("#edBlankFile", keyImgPath);
+  await page.waitForFunction(() => document.querySelector("#edBlankStatus").textContent.includes("已自动识别 3 道题"), { timeout: 15000 });
+  assert.equal(await page.locator("#edName").inputValue(), "高一生物问答题测验");
+  assert.equal(await page.locator("#edMode").inputValue(), "free");
+  await page.click("#edSaveBtn");
+  await page.waitForSelector("#screen-answers.active");
+  assert.ok((await page.locator('input[data-stem="2"]').inputValue()).includes("光合作用"), "空卷扫描应自动填入问答题题干");
+  await page.click("#ansSaveBtn");
+  await page.waitForSelector("#screen-exam.active");
+  const freeExamId = await page.evaluate(() => location.hash.split(":")[1]);
+  console.log("✓ 自动扫描空白试卷建卷通过, freeExamId =", freeExamId);
+
+  // ---------- 13. 新功能验证：识别手写问答题并展示采分点明细 ----------
+  await page.setInputFiles("#exFileInput", keyImgPath);
+  let freeSubs = [];
+  const d2 = Date.now() + 20000;
+  while (Date.now() < d2) {
+    freeSubs = await page.evaluate((id) => Store.getSubmissions(id), freeExamId);
+    if (freeSubs.length === 1 && (freeSubs[0].status === "review" || freeSubs[0].status === "done")) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal(freeSubs.length, 1);
+  assert.equal(freeSubs[0].name, "王五");
+  assert.equal(freeSubs[0].total, 17, `应得 4+7+6=17 分，实际 ${freeSubs[0].total}`);
+  await page.locator("#exSubList .sub-row").first().click();
+  await page.waitForSelector("#screen-review.active");
+  assert.ok((await page.locator(".q-stem").count()) >= 2, "复核页应展示扫描出来的问答题原题题干");
+  assert.ok((await page.locator(".bd-item").count()) >= 3, "复核页应展示问答题逐条采分点得分明细");
+  console.log("✓ 手写问答题识别与采分点明细展示通过（王五 17/20 分）");
+
+  // ---------- 14. 新功能验证：AI 阅卷指令对话框（改全局口径 + 单题改分） ----------
+  await page.click("#fabCmdBtn");
+  await page.waitForSelector("#cmdModal.open");
+  await page.fill("#cmdInput", "把第2题放宽，学生写出了核心意思，改判为8分，并把错别字不扣分设为全局指令");
+  await page.click("#cmdSendBtn");
+  await page.waitForFunction(() => document.querySelectorAll(".cmd-act-tag").length >= 2, { timeout: 15000 });
+  assert.ok((await page.locator("#cmdActivePrompt").textContent()).includes("错别字不扣分"), "全局评分指令栏应更新");
+  assert.equal(await page.locator("#revTotalBadge").textContent(), "18 / 20", "指令改分后总分应实时更新为 18 / 20");
+  await page.click("#cmdCloseBtn");
+  console.log("✓ AI 阅卷指令对话框执行与实时刷新通过（总分更新为 18/20）");
+
+  assert.equal(consoleErrors.length, 0, "存在控制台报错：" + consoleErrors.join("; "));
+  assert.equal(pageErrors.length, 0, "存在页面异常：" + pageErrors.join("; "));
+  console.log(`\n🎉 全部 14 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
 } finally {
   fs.rmSync(path.join(ROOT, "tests", "tmp"), { recursive: true, force: true });
   await browser.close();
