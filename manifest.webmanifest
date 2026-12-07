@@ -1,0 +1,18 @@
+{
+  "name": "拍卷通 · AI 拍照批量阅卷",
+  "short_name": "拍卷通",
+  "description": "手机拍照批量批改试卷：答题卡离线识别（单选/多选/判断/学号）+ 多模态大模型手写识别（填空/计算/简答）。",
+  "start_url": "./index.html",
+  "scope": "./",
+  "lang": "zh-CN",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F2F2F7",
+  "theme_color": "#12A594",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

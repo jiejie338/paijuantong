@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#12A594" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <title>拍卷通 · AI 拍照批量阅卷</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="stylesheet" href="css/theme.css" />
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <!-- ================= 首页 ================= -->
+    <section class="screen" id="screen-home">
+      <div class="topbar">
+        <div class="brand">
+          <div class="brand-badge">阅</div>
+          <div>
+            <div class="brand-name">拍卷通</div>
+            <div class="brand-sub">答题卡离线识别 + AI 手写阅卷</div>
+          </div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn btn-secondary btn-xs" id="installBtn" style="display: none">安装到桌面</button>
+        <button class="icon-btn" data-nav="settings" aria-label="设置" title="设置">⚙</button>
+      </div>
+
+      <div class="hero-actions">
+        <button class="hero-card primary" id="homeNewExamBtn">
+          <span class="hc-title">+ 新建试卷</span>
+          <span class="hc-sub">配题型 · 出答题卡 · 录答案</span>
+        </button>
+        <button class="hero-card" data-nav="settings">
+          <span class="hc-title">大模型接口</span>
+          <span class="hc-sub" id="homeLlmState">未配置（仅离线涂卡）</span>
+        </button>
+      </div>
+
+      <div class="section-head">
+        <h2 class="section-title">我的试卷</h2>
+        <span class="hint" style="margin: 0" id="homeExamCount"></span>
+      </div>
+      <div id="homeExamList"></div>
+      <div class="card empty-box" id="homeExamEmpty" style="display: none">
+        还没有试卷。<br />点击上方 <b>“新建试卷”</b>，即可生成可打印答题卡并批量拍照批改。
+      </div>
+
+      <div class="footer-credit">
+        数据全部保存在本机浏览器 · 开源 MIT<br />
+        基于 LazyOMR (Dilshan-H) 与 NeuroMark (BobH233) 思路构建
+      </div>
+    </section>
+
+    <!-- ================= 新建 / 编辑试卷 ================= -->
+    <section class="screen" id="screen-editor">
+      <div class="topbar">
+        <button class="icon-btn" id="edBackBtn" aria-label="返回">←</button>
+        <h1 class="topbar-title" id="edTitle">新建试卷</h1>
+      </div>
+
+      <div class="card card-pad">
+        <div class="form-row">
+          <label class="field-label" for="edName">试卷名称</label>
+          <input type="text" id="edName" placeholder="例如：高一数学期中测验" />
+        </div>
+        <div class="form-grid form-row">
+          <div>
+            <label class="field-label" for="edDate">考试日期</label>
+            <input type="date" id="edDate" />
+          </div>
+          <div>
+            <label class="field-label" for="edMode">阅卷模式</label>
+            <select class="field" id="edMode">
+              <option value="sheet">答题卡模式（推荐）</option>
+              <option value="free">普通试卷整页模式（纯 AI）</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row" id="edIdRow">
+          <label class="field-label" for="edIdDigits">学号涂卡位数（0 表示不印学号涂卡区）</label>
+          <input type="number" id="edIdDigits" min="0" max="10" value="4" />
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2 class="section-title">题目结构</h2>
+        <button class="btn btn-secondary btn-xs" id="edAddSecBtn">+ 添加题型</button>
+      </div>
+      <div id="edSections"></div>
+      <div class="warn-banner" id="edOverflowWarn" style="display: none">
+        ⚠ 当前题目超出 1 页 A4 答题卡范围，请适当减少题量或调小作答框高度，或改用“普通试卷整页模式”。
+      </div>
+      <div class="hint" id="edSummary" style="margin-bottom: 12px"></div>
+
+      <div class="section-head">
+        <h2 class="section-title">客观判分规则</h2>
+      </div>
+      <div class="card card-pad">
+        <div class="switch-row">
+          <div>
+            <div class="switch-label">多选题漏选给一半分</div>
+            <div class="switch-sub">关闭则必须全对才得分，选错一律 0 分</div>
+          </div>
+          <input type="checkbox" class="toggle" id="edMultiPartial" checked />
+        </div>
+        <div class="switch-row">
+          <div>
+            <div class="switch-label">填空/计算允许语义等价复判</div>
+            <div class="switch-sub">规则比对不一致时，再用大模型判是否意思相同（结果标为待复核）</div>
+          </div>
+          <input type="checkbox" class="toggle" id="edSemanticFill" />
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2 class="section-title">班级花名册（可选）</h2>
+      </div>
+      <div class="card card-pad">
+        <textarea class="field" id="edRoster" placeholder="每行一位：学号 姓名&#10;例如：&#10;0101 张三&#10;0102 李四"></textarea>
+        <div class="hint">配置后，扫描到学号自动匹配姓名，无需再让 AI 认手写名字。</div>
+      </div>
+
+      <div class="sticky-bar">
+        <button class="btn btn-secondary" id="edCancelBtn">取消</button>
+        <button class="btn btn-primary" id="edSaveBtn" style="flex: 2">保存并去录答案</button>
+      </div>
+    </section>
+
+    <!-- ================= 标准答案录入 ================= -->
+    <section class="screen" id="screen-answers">
+      <div class="topbar">
+        <button class="icon-btn" id="ansBackBtn" aria-label="返回">←</button>
+        <h1 class="topbar-title">标准答案</h1>
+        <div class="spacer"></div>
+        <button class="btn btn-primary btn-xs" id="ansSaveTopBtn">保存</button>
+      </div>
+
+      <div class="card card-pad" style="margin-bottom: 12px">
+        <div class="form-row">
+          <div style="font-size: 14px; font-weight: 700; margin-bottom: 8px">拍照自动录入答案</div>
+          <div class="btn-row">
+            <button class="btn btn-secondary btn-sm" id="ansPhotoLlmBtn">📷 拍答案页（AI 识别全部）</button>
+            <button class="btn btn-secondary btn-sm" id="ansPhotoOmrBtn">🎯 扫标准答题卡（离线录客观题）</button>
+          </div>
+          <input type="file" id="ansLlmFile" accept="image/*" multiple hidden />
+          <input type="file" id="ansOmrFile" accept="image/*" hidden />
+          <div class="hint" id="ansImportStatus">
+            支持拍教师答案页自动提取，或直接涂一张标准答题卡离线扫入。填空/计算题多个等价答案用 <code>|</code> 分隔（如 <code>0.5|1/2</code>）。
+          </div>
+        </div>
+      </div>
+
+      <div class="card" id="ansList"></div>
+
+      <div class="sticky-bar">
+        <button class="btn btn-primary btn-block" id="ansSaveBtn">保存标准答案</button>
+      </div>
+    </section>
+
+    <!-- ================= 试卷工作台 ================= -->
+    <section class="screen" id="screen-exam">
+      <div class="topbar">
+        <button class="icon-btn" data-nav="home" aria-label="返回">←</button>
+        <h1 class="topbar-title" id="exTitle">试卷</h1>
+        <div class="spacer"></div>
+        <button class="icon-btn" id="exEditBtn" title="编辑试卷">✎</button>
+        <button class="icon-btn" id="exDeleteBtn" title="删除试卷">🗑</button>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-val" id="exKpiCount">0</div>
+          <div class="kpi-lbl">已收卷</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" id="exKpiReview">0</div>
+          <div class="kpi-lbl">待复核</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" id="exKpiAvg">-</div>
+          <div class="kpi-lbl">平均分</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" id="exKpiFull">0</div>
+          <div class="kpi-lbl">满分</div>
+        </div>
+      </div>
+
+      <div class="warn-banner" id="exQueueBanner" style="display: none"></div>
+
+      <div class="action-grid">
+        <button class="btn btn-primary btn-sm" id="exCamBtn">📷 批量连拍</button>
+        <button class="btn btn-primary btn-sm" id="exUploadBtn">🖼 相册批量选图</button>
+        <button class="btn btn-secondary btn-sm" id="exSheetBtn">🖨 打印答题卡</button>
+        <button class="btn btn-secondary btn-sm" id="exAnsBtn">✓ 标准答案</button>
+        <button class="btn btn-secondary btn-sm" id="exStatsBtn">📊 错题统计</button>
+        <button class="btn btn-secondary btn-sm" id="exExportBtn">⬇ 导出成绩单</button>
+      </div>
+      <input type="file" id="exFileInput" accept="image/*" multiple hidden />
+
+      <div class="filter-bar" id="exFilters">
+        <button class="filter-chip active" data-filter="all">全部</button>
+        <button class="filter-chip" data-filter="review">待复核</button>
+        <button class="filter-chip" data-filter="error">失败</button>
+        <button class="filter-chip" data-filter="done">已完成</button>
+      </div>
+
+      <div class="card" id="exSubList"></div>
+      <div class="card empty-box" id="exSubEmpty" style="display: none">
+        还没有答卷。<br />点击 <b>“批量连拍”</b> 或 <b>“相册批量选图”</b> 开始批改。
+      </div>
+    </section>
+
+    <!-- ================= 单卷复核 ================= -->
+    <section class="screen" id="screen-review">
+      <div class="topbar">
+        <button class="icon-btn" id="revBackBtn" aria-label="返回">←</button>
+        <h1 class="topbar-title" id="revTitle">答卷复核</h1>
+        <div class="spacer"></div>
+        <span class="badge badge-info" id="revTotalBadge">0 / 0</span>
+      </div>
+
+      <div class="err-banner" id="revErrBanner" style="display: none"></div>
+
+      <div class="card card-pad" style="margin-bottom: 12px">
+        <div class="form-grid">
+          <div>
+            <label class="field-label" for="revName">姓名</label>
+            <input type="text" id="revName" placeholder="未识别" />
+          </div>
+          <div>
+            <label class="field-label" for="revSid">学号</label>
+            <input type="text" id="revSid" placeholder="无" />
+          </div>
+        </div>
+        <div class="btn-row" style="margin-top: 10px">
+          <button class="btn btn-secondary btn-xs" id="revRetryBtn">重新识别整张</button>
+          <button class="btn btn-secondary btn-xs" id="revRetryLlmBtn">重跑 AI 手写</button>
+          <button class="btn btn-danger btn-xs" id="revDelBtn">删除此卷</button>
+        </div>
+      </div>
+
+      <div class="sheet-preview-wrap" id="revPreviewWrap" style="display: none">
+        <canvas id="revCanvas"></canvas>
+        <span class="zoom-tip">点击放大查看</span>
+      </div>
+
+      <div class="section-head">
+        <h2 class="section-title">逐题核对</h2>
+        <div class="seg" id="revFilterSeg">
+          <button class="active" data-rf="all">全部</button>
+          <button data-rf="flag">只看存疑/错题</button>
+        </div>
+      </div>
+      <div class="card" id="revQList"></div>
+
+      <div class="sticky-bar">
+        <button class="btn btn-secondary" id="revPrevBtn">上一份</button>
+        <button class="btn btn-primary" id="revConfirmNextBtn" style="flex: 2">确认无误 · 下一份</button>
+      </div>
+    </section>
+
+    <!-- ================= 全班错题统计 ================= -->
+    <section class="screen" id="screen-stats">
+      <div class="topbar">
+        <button class="icon-btn" id="stBackBtn" aria-label="返回">←</button>
+        <h1 class="topbar-title">班级学情统计</h1>
+        <div class="spacer"></div>
+        <button class="btn btn-primary btn-xs" id="stExportXlsBtn">导出 Excel</button>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-val" id="stAvg">-</div>
+          <div class="kpi-lbl">平均分</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" id="stMax">-</div>
+          <div class="kpi-lbl">最高分</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" id="stMin">-</div>
+          <div class="kpi-lbl">最低分</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-val" id="stPass">-</div>
+          <div class="kpi-lbl">及格率</div>
+        </div>
+      </div>
+
+      <div class="section-head">
+        <h2 class="section-title">各题得分率（按错题率从高到低）</h2>
+        <button class="btn btn-secondary btn-xs" id="stExportCsvBtn">导出 CSV</button>
+      </div>
+      <div class="card" id="stList"></div>
+    </section>
+
+    <!-- ================= 设置 ================= -->
+    <section class="screen" id="screen-settings">
+      <div class="topbar">
+        <button class="icon-btn" data-nav="home" aria-label="返回">←</button>
+        <h1 class="topbar-title">设置</h1>
+      </div>
+
+      <div class="section-head"><h2 class="section-title">常规</h2></div>
+      <div class="card card-pad">
+        <div class="form-row">
+          <label class="field-label" for="setSchool">学校 / 机构名称（印在答题卡顶部）</label>
+          <input type="text" id="setSchool" placeholder="例如：第一中学" />
+        </div>
+        <div class="switch-row">
+          <div class="switch-label">外观主题</div>
+          <div class="seg" id="themeToggle">
+            <button data-theme-choice="light">浅色</button>
+            <button data-theme-choice="dark">深色</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-head"><h2 class="section-title">多模态大模型接口（识别手写题 / 拍答案页）</h2></div>
+      <div class="card card-pad">
+        <div class="form-row">
+          <label class="field-label" for="setPreset">服务商预设</label>
+          <select class="field" id="setPreset"></select>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="setBaseUrl">接口地址（OpenAI 兼容 Base URL）</label>
+          <input type="url" id="setBaseUrl" placeholder="例如：https://dashscope.aliyuncs.com/compatible-mode/v1" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="setModel">视觉模型名称</label>
+          <input type="text" id="setModel" placeholder="例如：qwen-vl-max / glm-4v-plus / gemini-2.5-flash" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="setApiKey">API Key（仅存在本机浏览器）</label>
+          <input type="password" id="setApiKey" placeholder="sk-..." autocomplete="off" />
+        </div>
+        <div class="form-grid form-row">
+          <div>
+            <label class="field-label" for="setConcurrency">并发请求数</label>
+            <input type="number" id="setConcurrency" min="1" max="6" value="2" />
+          </div>
+          <div style="display: flex; align-items: flex-end">
+            <button class="btn btn-secondary btn-block btn-sm" id="setTestLlmBtn">测试连接</button>
+          </div>
+        </div>
+        <div class="switch-row">
+          <div>
+            <div class="switch-label">通过本地代理转发（/api/llm）</div>
+            <div class="switch-sub">使用自带 server.js 运行时开启，可绕过浏览器跨域限制</div>
+          </div>
+          <input type="checkbox" class="toggle" id="setUseProxy" />
+        </div>
+        <div class="hint" id="setTestResult"></div>
+      </div>
+
+      <div class="section-head"><h2 class="section-title">本地涂卡识别灵敏度</h2></div>
+      <div class="card card-pad">
+        <div class="form-grid">
+          <div>
+            <label class="field-label" for="setFillThr">涂黑判定阈值（0.25~0.65）</label>
+            <input type="number" id="setFillThr" min="0.2" max="0.8" step="0.02" />
+          </div>
+          <div>
+            <label class="field-label" for="setDoubtMargin">存疑容差（0.05~0.25）</label>
+            <input type="number" id="setDoubtMargin" min="0.02" max="0.3" step="0.02" />
+          </div>
+        </div>
+        <div class="hint">铅笔涂得偏浅可调低阈值（如 0.35）；容易误判脏点可调高（如 0.48）。</div>
+      </div>
+
+      <div class="section-head"><h2 class="section-title">数据管理</h2></div>
+      <div class="card card-pad">
+        <button class="btn btn-danger btn-block btn-sm" id="setClearBtn">清空全部本地试卷与答卷</button>
+      </div>
+
+      <div class="sticky-bar">
+        <button class="btn btn-primary btn-block" id="setSaveBtn">保存设置</button>
+      </div>
+    </section>
+
+    <!-- ================= 批量连拍相机浮层 ================= -->
+    <div class="overlay-full" id="cameraOverlay">
+      <div class="cam-top">
+        <button class="cam-pill" id="camCloseBtn">完成</button>
+        <div class="spacer" style="text-align: center; font-weight: 700" id="camCounter">本次已拍 0 张</div>
+        <button class="cam-pill" id="camAutoToggle">自动抓拍：开</button>
+      </div>
+      <div class="cam-stage">
+        <video id="camVideo" playsinline muted></video>
+        <canvas id="camDraw"></canvas>
+        <div class="cam-status" id="camStatus">正在打开相机…</div>
+        <div class="cam-flash" id="camFlash"></div>
+      </div>
+      <div class="cam-bottom">
+        <button class="cam-pill" id="camAlbumBtn">相册多选</button>
+        <button class="shutter" id="camShutterBtn" aria-label="拍照"></button>
+        <button class="cam-pill" id="camDoneBtn">看队列</button>
+      </div>
+    </div>
+
+    <!-- ================= 大图放大查看 ================= -->
+    <div class="zoom-modal" id="zoomModal">
+      <div class="cam-top">
+        <div style="font-weight: 700">答卷原图</div>
+        <div class="spacer"></div>
+        <button class="cam-pill" id="zoomToggleScale">放大 2x</button>
+        <button class="cam-pill" id="zoomCloseBtn">关闭</button>
+      </div>
+      <div class="zoom-body">
+        <img id="zoomImg" alt="答卷预览" />
+      </div>
+    </div>
+
+    <div class="toast-host" id="toastHost"></div>
+
+    <script src="js/layout.js"></script>
+    <script src="js/storage.js"></script>
+    <script src="js/grader.js"></script>
+    <script src="js/omr.js"></script>
+    <script src="js/llm.js"></script>
+    <script src="js/pipeline.js"></script>
+    <script src="js/export.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

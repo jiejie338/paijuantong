@@ -1,0 +1,70 @@
+name: Build iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: 打包 iOS 安装包 (.ipa)
+    runs-on: macos-15
+
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 同步前端资源到 iOS 工程
+        run: |
+          npm run ios:sync
+          if [ ! -d "ios/App/Pods" ]; then
+            cd ios/App && pod install --repo-update
+          fi
+
+      - name: Xcode 编译无签名 App
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: 封装标准 .ipa 安装包
+        run: |
+          rm -rf build_ipa
+          mkdir -p build_ipa/Payload
+          cp -R ios/DerivedData/Build/Products/Release-iphoneos/App.app build_ipa/Payload/App.app
+          (cd build_ipa && zip -qr ../PaiJuanTong-iOS-unsigned.ipa Payload)
+          ls -lh PaiJuanTong-iOS-unsigned.ipa
+
+      - name: 上传 .ipa 下载成品
+        uses: actions/upload-artifact@v4
+        with:
+          name: PaiJuanTong-iOS-unsigned-ipa
+          path: PaiJuanTong-iOS-unsigned.ipa
+          retention-days: 30
+
+      - name: 发布 Release（仅在推送 v* 标签时）
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: PaiJuanTong-iOS-unsigned.ipa

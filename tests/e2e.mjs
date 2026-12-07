@@ -1,0 +1,378 @@
+/**
+ * e2e.mjs - 端到端自动化验证
+ * 在真实无头浏览器（Edge）中验证：
+ * 1. 大模型设置 + 本地代理转发 + 连接测试
+ * 2. 新建综合试卷（单选/多选/判断/填空/计算/简答 + 学号涂卡 + 花名册）
+ * 3. 标准答案拍照 AI 导入 + 手动微调
+ * 4. 打印页（sheet.html）渲染无溢出
+ * 5. 生成 2 张高保真模拟拍照答题卡（含透视倾斜、渐变阴影、以及第 2 张 180° 倒拍！）
+ * 6. 相册批量导入 2 张答卷 → OpenCV.js 离线定位/翻正/矫正/涂卡识别 + Mock 大模型手写转写 + 规则客观判分
+ * 7. 复核页查看矫正图与手写裁切原图、改分并跳下一份
+ * 8. 学情统计页 + Excel/CSV 导出验证
+ */
+
+import http from "http";
+import fs from "fs";
+import path from "path";
+import { spawn } from "child_process";
+import assert from "assert/strict";
+import { chromium } from "playwright-core";
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1")), "..");
+const APP_PORT = 18080;
+const MOCK_LLM_PORT = 18081;
+
+// ---------- 1. 启动 Mock 大模型服务 ----------
+let llmCalls = 0;
+let hwCallIdx = 0;
+const mockLlm = http.createServer(async (req, res) => {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  const body = JSON.parse(Buffer.concat(chunks).toString("utf-8"));
+  llmCalls++;
+  const userMsg = body.messages[body.messages.length - 1];
+  const textParts = Array.isArray(userMsg.content)
+    ? userMsg.content.filter((c) => c.type === "text").map((c) => c.text).join("\n")
+    : String(userMsg.content);
+
+  let reply = "正常";
+  if (textParts.includes("标准答案")) {
+    // 模拟拍照提取标准答案页
+    reply = JSON.stringify({
+      answers: {
+        1: "A",
+        2: "B",
+        3: "C",
+        4: "D",
+        5: "AC",
+        6: "BD",
+        7: "T",
+        8: "F",
+        9: "0.5",
+        10: "北京",
+        11: "12",
+        12: "光合作用将光能转化为化学能并释放氧气",
+      },
+    });
+  } else if (textParts.includes("作答框")) {
+    // 模拟手写框识别：按调用顺序分别返回学生1（张三）和学生2（李四）的手写转写
+    hwCallIdx++;
+    if (hwCallIdx === 1) {
+      reply = JSON.stringify({
+        items: [
+          { id: "q9", text: "1/2", confidence: 0.96, score: null, reason: "" }, // 数值等价 0.5
+          { id: "q10", text: "北京", confidence: 0.95, score: null, reason: "" },
+          { id: "q11", text: "x = 12", confidence: 0.92, score: null, reason: "" }, // 去前缀等价 12
+          { id: "q12", text: "把光能变成化学能", confidence: 0.9, score: 7, reason: "答出能量转化，未答出释放氧气，扣3分" },
+        ],
+      });
+    } else {
+      reply = JSON.stringify({
+        items: [
+          { id: "q9", text: "50%", confidence: 0.94, score: null, reason: "" }, // 百分数等价 0.5
+          { id: "q10", text: "上海", confidence: 0.91, score: null, reason: "" }, // 错误
+          { id: "q11", text: "13", confidence: 0.88, score: null, reason: "" }, // 错误
+          { id: "q12", text: "吸收二氧化碳放出氧气", confidence: 0.85, score: 5, reason: "答出氧气，未提能量转化" },
+        ],
+      });
+    }
+  }
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify({ choices: [{ message: { content: reply } }] }));
+});
+
+await new Promise((r) => mockLlm.listen(MOCK_LLM_PORT, "127.0.0.1", r));
+
+// ---------- 2. 启动被测 server.js ----------
+const serverProc = spawn(process.execPath, [path.join(ROOT, "server.js")], {
+  env: { ...process.env, PORT: String(APP_PORT) },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+await new Promise((resolve, reject) => {
+  const timer = setTimeout(() => reject(new Error("server.js 启动超时")), 10000);
+  serverProc.stdout.on("data", (d) => {
+    if (d.toString().includes(String(APP_PORT))) {
+      clearTimeout(timer);
+      resolve();
+    }
+  });
+  serverProc.stderr.on("data", (d) => process.stderr.write(d));
+});
+
+const browser = await chromium.launch({
+  executablePath: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  headless: true,
+});
+
+const consoleErrors = [];
+const pageErrors = [];
+
+try {
+  const context = await browser.newContext({ viewport: { width: 412, height: 915 }, acceptDownloads: true });
+  const page = await context.newPage();
+  page.on("console", (m) => {
+    if (m.type() === "error") consoleErrors.push(m.text());
+  });
+  page.on("pageerror", (e) => pageErrors.push(e.message));
+  page.on("dialog", (d) => d.accept());
+
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html`, { waitUntil: "networkidle" });
+  assert.equal(await page.title(), "拍卷通 · AI 拍照批量阅卷");
+
+  // ---------- 3. 配置大模型设置并测试连接（走 server.js 代理） ----------
+  await page.click('[data-nav="settings"]');
+  await page.fill("#setSchool", "示范实验中学");
+  await page.fill("#setBaseUrl", `http://127.0.0.1:${MOCK_LLM_PORT}/v1`);
+  await page.fill("#setModel", "mock-vl");
+  await page.fill("#setApiKey", "sk-test-key");
+  await page.check("#setUseProxy");
+  await page.click("#setTestLlmBtn");
+  await page.waitForFunction(() => document.querySelector("#setTestResult").textContent.includes("连接成功"), { timeout: 10000 });
+  await page.click("#setSaveBtn");
+  console.log("✓ 设置与代理连接测试通过");
+
+  // ---------- 4. 新建综合试卷 ----------
+  await page.click("#homeNewExamBtn");
+  await page.fill("#edName", "高一理科综合随堂测");
+  await page.fill("#edIdDigits", "4");
+
+  // 修改默认分组题数：4单选(3分) + 2多选(4分) + 2判断(2分) + 2填空(3分) + 1计算(10分) + 1简答(10分) = 50分
+  const counts = [4, 2, 2, 2, 1, 1];
+  const secCards = page.locator("#edSections .sec-card");
+  assert.equal(await secCards.count(), 6);
+  for (let i = 0; i < counts.length; i++) {
+    await secCards.nth(i).locator('input[data-k="count"]').fill(String(counts[i]));
+  }
+  await page.fill("#edRoster", "0101 张三\n0102 李四");
+  const summaryText = await page.locator("#edSummary").textContent();
+  assert.ok(summaryText.includes("共 12 题") && summaryText.includes("满分 50 分"), `摘要不符: ${summaryText}`);
+  assert.equal(await page.locator("#edOverflowWarn").isVisible(), false, "不应超出 A4");
+  await page.click("#edSaveBtn");
+  await page.waitForSelector("#screen-answers.active");
+  console.log("✓ 新建试卷与版面计算通过：", summaryText);
+
+  // ---------- 5. 拍照自动录入标准答案（Mock AI） + 手动核对保存 ----------
+  // 生成一张空白小图作为“答案页照片”
+  const dummyPng = await page.evaluate(async () => {
+    const c = document.createElement("canvas");
+    c.width = 200;
+    c.height = 200;
+    c.getContext("2d").fillStyle = "#fff";
+    c.getContext("2d").fillRect(0, 0, 200, 200);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  const tmpDir = path.join(ROOT, "tests", "tmp");
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const keyImgPath = path.join(tmpDir, "answer-key.png");
+  fs.writeFileSync(keyImgPath, Buffer.from(dummyPng, "base64"));
+
+  await page.setInputFiles("#ansLlmFile", keyImgPath);
+  await page.waitForFunction(() => document.querySelector("#ansImportStatus").textContent.includes("已识别并填入 12 道题"), { timeout: 10000 });
+  // 手动检查第 9 题输入值，确认填入成功
+  assert.equal(await page.locator('input[data-ans="9"]').inputValue(), "0.5");
+  await page.click("#ansSaveBtn");
+  await page.waitForSelector("#screen-exam.active");
+  const examId = await page.evaluate(() => location.hash.split(":")[1]);
+  console.log("✓ 标准答案拍照导入并保存通过, examId =", examId);
+
+  // ---------- 6. 验证打印答题卡页面（sheet.html） ----------
+  const sheetPage = await context.newPage();
+  await sheetPage.goto(`http://127.0.0.1:${APP_PORT}/sheet.html?exam=${examId}`, { waitUntil: "networkidle" });
+  await sheetPage.waitForSelector("#page .marker");
+  assert.equal(await sheetPage.locator("#page .marker").count(), 5, "应渲染 4 个定位块 + 1 个方向标记");
+  assert.equal(await sheetPage.locator("#overflowWarn").isVisible(), false);
+  await sheetPage.close();
+  console.log("✓ 打印答题卡页面渲染验证通过");
+
+  // ---------- 7. 生成 2 张模拟拍照答卷（含透视偏移、阴影、以及 180° 倒拍！） ----------
+  const [img1B64, img2B64] = await page.evaluate(async (id) => {
+    const exam = await Store.getExam(id);
+    const L = Layout.computeLayout(exam);
+    const PX = 6;
+    const W = Math.round(L.page.width * PX);
+    const H = Math.round(L.page.height * PX);
+
+    function drawSheet({ studentId, answers, rotate180, shadow }) {
+      const sheet = document.createElement("canvas");
+      sheet.width = W;
+      sheet.height = H;
+      const ctx = sheet.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, W, H);
+
+      // 4 个四角定位块 + 方向标记
+      ctx.fillStyle = "#000";
+      L.markers.forEach((m) =>
+        ctx.fillRect((m.x - L.marker.size / 2) * PX, (m.y - L.marker.size / 2) * PX, L.marker.size * PX, L.marker.size * PX),
+      );
+      ctx.fillRect(L.orient.x * PX, L.orient.y * PX, L.orient.size * PX, L.orient.size * PX);
+
+      // 学号气泡
+      L.idBubbles.forEach((b) => {
+        const filled = studentId && studentId[b.digit] === String(b.value);
+        ctx.beginPath();
+        ctx.arc(b.x * PX, b.y * PX, (L.idBubbleD / 2) * PX, 0, Math.PI * 2);
+        if (filled) {
+          ctx.fillStyle = "#1a1a1a";
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = "#333";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      });
+
+      // 客观题气泡
+      L.objective.forEach((q) => {
+        const picked = answers[q.no] || "";
+        q.bubbles.forEach((b) => {
+          const filled = picked.includes(b.opt);
+          ctx.beginPath();
+          ctx.arc(b.x * PX, b.y * PX, (L.objBubbleD / 2) * PX, 0, Math.PI * 2);
+          if (filled) {
+            ctx.fillStyle = "#1a1a1a";
+            ctx.fill();
+          } else {
+            ctx.strokeStyle = "#333";
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+          }
+        });
+      });
+
+      // 手写框 + 模拟笔迹
+      ctx.strokeStyle = "#111";
+      ctx.lineWidth = 2;
+      ctx.fillStyle = "#111";
+      ctx.font = "28px sans-serif";
+      L.boxes.forEach((b) => {
+        ctx.strokeRect(b.x * PX, b.y * PX, b.w * PX, b.h * PX);
+        if (answers[b.no]) ctx.fillText(answers[b.no], (b.x + 6) * PX, (b.y + b.h * 0.65) * PX);
+      });
+
+      // 放到深色桌面上，加微小旋转 + 光照渐变阴影，模拟真实手机拍摄
+      const photo = document.createElement("canvas");
+      photo.width = W + 220;
+      photo.height = H + 220;
+      const pctx = photo.getContext("2d");
+      pctx.fillStyle = "#3a322a";
+      pctx.fillRect(0, 0, photo.width, photo.height);
+      pctx.save();
+      pctx.translate(photo.width / 2, photo.height / 2);
+      pctx.rotate(rotate180 ? Math.PI + 0.04 : -0.035);
+      pctx.drawImage(sheet, -W / 2, -H / 2);
+      pctx.restore();
+      if (shadow) {
+        const g = pctx.createLinearGradient(0, 0, photo.width, photo.height);
+        g.addColorStop(0, "rgba(0,0,0,0)");
+        g.addColorStop(1, "rgba(0,0,0,0.32)");
+        pctx.fillStyle = g;
+        pctx.fillRect(0, 0, photo.width, photo.height);
+      }
+      return photo.toDataURL("image/jpeg", 0.92).split(",")[1];
+    }
+
+    // 学生1（张三 0101）：单选4全对(12) + 多选5全对(4) + 多选6漏选B(2) + 判断7/8全对(4) + 填空9/10全对(6) + 计算11对(10) + 简答12(7) = 45分
+    const p1 = drawSheet({
+      studentId: "0101",
+      answers: { 1: "A", 2: "B", 3: "C", 4: "D", 5: "AC", 6: "B", 7: "T", 8: "F", 9: "1/2", 10: "北京", 11: "x=12", 12: "光能转化学能" },
+      rotate180: false,
+      shadow: true,
+    });
+    // 学生2（李四 0102，倒拍180°！）：单选1错(B)、2对(B)、3未答、4对(D)=6 + 多选5错选(AB)=0 + 多选6全对(BD)=4 + 判断7对(T)/8错(T)=2 + 填空9对(50%)=3 + 填空10错=0 + 计算11错=0 + 简答12(5) = 20分
+    const p2 = drawSheet({
+      studentId: "0102",
+      answers: { 1: "B", 2: "B", 3: "", 4: "D", 5: "AB", 6: "BD", 7: "T", 8: "T", 9: "50%", 10: "上海", 11: "13", 12: "释放氧气" },
+      rotate180: true,
+      shadow: true,
+    });
+    return [p1, p2];
+  }, examId);
+
+  const p1Path = path.join(tmpDir, "student1.jpg");
+  const p2Path = path.join(tmpDir, "student2_upside_down.jpg");
+  fs.writeFileSync(p1Path, Buffer.from(img1B64, "base64"));
+  fs.writeFileSync(p2Path, Buffer.from(img2B64, "base64"));
+
+  // ---------- 8. 批量导入 2 张答卷并等待处理完成 ----------
+  await page.setInputFiles("#exFileInput", [p1Path, p2Path]);
+  let subs = [];
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    subs = await page.evaluate((id) => Store.getSubmissions(id), examId);
+    if (subs.length === 2 && subs.every((s) => s.status === "review" || s.status === "done" || s.status === "error")) break;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  console.log("consoleErrors:", consoleErrors, "pageErrors:", pageErrors);
+  console.log(
+    "批改结果：",
+    subs.map((s) => ({ name: s.name, studentId: s.studentId, status: s.status, total: s.total, error: s.error })),
+  );
+
+  assert.equal(subs[0].status, "review", "学生1含简答题应为待复核");
+  assert.equal(subs[0].studentId, "0101", "学生1学号识别失败");
+  assert.equal(subs[0].name, "张三", "花名册姓名自动匹配失败");
+  assert.equal(subs[0].total, 45, `学生1总分应为 45，实际 ${subs[0].total}，明细：${JSON.stringify(subs[0].results)}`);
+  assert.equal(subs[0].results[6].partial, true, "第6题多选漏选应得半分");
+  assert.equal(subs[0].results[9].correct, true, "第9题 1/2 应与 0.5 客观等价");
+  assert.equal(subs[0].results[11].correct, true, "第11题 x=12 应与 12 客观等价");
+
+  assert.equal(subs[1].status, "review", "学生2（倒拍）应识别成功并待复核");
+  assert.equal(subs[1].studentId, "0102", "倒拍180°自动翻正识别学号失败");
+  assert.equal(subs[1].name, "李四");
+  assert.equal(subs[1].total, 20, `学生2总分应为 20，实际 ${subs[1].total}，明细：${JSON.stringify(subs[1].results)}`);
+  assert.equal(subs[1].results[9].correct, true, "第9题 50% 应与 0.5 客观等价");
+  console.log("✓ 批量识别 + 倒拍翻正 + 阴影去噪 + 数值等价判分全部准确！");
+
+  // ---------- 9. 单卷复核页：改分并跳下一份 ----------
+  await page.locator("#exSubList .sub-row").first().click();
+  await page.waitForSelector("#screen-review.active");
+  assert.ok((await page.locator(".crop-img").count()) >= 4, "应显示手写题裁切原图");
+  // 将第 12 题简答从 7 分改为 8 分 → 张三总分变为 46
+  await page.locator('input[data-sc="12"]').fill("8");
+  await page.locator('input[data-sc="12"]').dispatchEvent("change");
+  await page.waitForFunction(() => document.querySelector("#revTotalBadge").textContent.startsWith("46 / 50"));
+  await page.click("#revConfirmNextBtn");
+  // 自动跳到第2份待复核（李四）
+  await page.waitForFunction(() => document.querySelector("#revName").value === "李四");
+  await page.click("#revConfirmNextBtn");
+  await page.waitForSelector("#screen-exam.active");
+  const avgText = await page.locator("#exKpiAvg").textContent();
+  assert.equal(avgText, "33", `复核后全班均分应为 (46+20)/2 = 33，实际 ${avgText}`);
+  console.log("✓ 复核改分与连续确认跳转通过，全班均分 =", avgText);
+
+  // ---------- 10. 统计页 & 导出 Excel / CSV ----------
+  await page.click("#exStatsBtn");
+  await page.waitForSelector("#screen-stats.active");
+  assert.equal(await page.locator("#stMax").textContent(), "46");
+  assert.equal(await page.locator("#stMin").textContent(), "20");
+
+  const [xlsDl] = await Promise.all([page.waitForEvent("download"), page.click("#stExportXlsBtn")]);
+  const xlsPath = await xlsDl.path();
+  const xlsContent = fs.readFileSync(xlsPath, "utf-8");
+  assert.ok(xlsContent.includes("成绩明细") && xlsContent.includes("题目分析") && xlsContent.includes("张三"), "Excel 导出内容异常");
+
+  const [csvDl] = await Promise.all([page.waitForEvent("download"), page.click("#stExportCsvBtn")]);
+  const csvPath = await csvDl.path();
+  const csvContent = fs.readFileSync(csvPath, "utf-8");
+  assert.ok(csvContent.startsWith("\uFEFF") && csvContent.includes("张三") && csvContent.includes("李四"), "CSV 导出内容异常");
+  assert.equal(consoleErrors.length, 0, "存在控制台报错：" + consoleErrors.join("; "));
+  assert.equal(pageErrors.length, 0, "存在页面异常：" + pageErrors.join("; "));
+  console.log("✓ 学情统计与 Excel/CSV 导出验证通过");
+
+  // ---------- 11. 补充验证：离线扫标准答题卡录入客观题答案 ----------
+  await page.click("#stBackBtn");
+  await page.waitForSelector("#screen-exam.active");
+  await page.click("#exAnsBtn");
+  await page.waitForSelector("#screen-answers.active");
+  await page.setInputFiles("#ansOmrFile", p1Path);
+  await page.waitForFunction(() => document.querySelector("#ansImportStatus").textContent.includes("已从答题卡导入 8 道客观题答案"), { timeout: 20000 });
+  console.log("✓ 离线扫标准答题卡导入客观题答案通过");
+
+  console.log(`\n🎉 全部端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
+} finally {
+  fs.rmSync(path.join(ROOT, "tests", "tmp"), { recursive: true, force: true });
+  await browser.close();
+  serverProc.kill();
+  mockLlm.close();
+}

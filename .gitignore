@@ -1,0 +1,12 @@
+.DS_Store
+Thumbs.db
+node_modules/
+www/
+tests/node_modules/
+tests/tmp/
+ios/App/Pods/
+ios/App/App/public/
+ios/App/build/
+ios/DerivedData/
+*.ipa
+*.log

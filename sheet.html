@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>打印答题卡 - AI 阅卷</title>
+    <style>
+      * { box-sizing: border-box; }
+      body {
+        font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+        color: #111;
+        background: #e5e7eb;
+        margin: 0;
+        padding: 16px;
+      }
+      .toolbar {
+        max-width: 210mm;
+        margin: 0 auto 12px;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+        font-size: 14px;
+      }
+      .toolbar button, .toolbar a {
+        font: inherit;
+        padding: 8px 16px;
+        border: none;
+        border-radius: 8px;
+        background: #2563eb;
+        color: #fff;
+        cursor: pointer;
+        text-decoration: none;
+      }
+      .toolbar a { background: #6b7280; }
+      .toolbar .tip { color: #374151; flex-basis: 100%; font-size: 13px; }
+      .warn { color: #b91c1c; font-weight: bold; }
+      .page-wrap { overflow-x: auto; }
+      .page {
+        position: relative;
+        width: 210mm;
+        height: 297mm;
+        margin: 0 auto;
+        background: #fff;
+        box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+        overflow: hidden;
+      }
+      .abs { position: absolute; }
+      .marker { background: #000; }
+      .title { text-align: center; line-height: 1.15; }
+      .title .school { font-size: 10pt; color: #333; }
+      .title .exam { font-size: 15pt; font-weight: bold; letter-spacing: 1px; }
+      .box { border: 0.35mm solid #111; }
+      .box .lbl {
+        position: absolute; left: 1.2mm; top: 0.6mm;
+        font-size: 7.5pt; color: #444;
+      }
+      .notes {
+        font-size: 7.5pt; color: #333; line-height: 1.5;
+        border: 0.25mm dashed #888; padding: 1.2mm 2mm;
+      }
+      .notes b { color: #000; }
+      .sec-title { font-size: 9pt; font-weight: bold; border-left: 1mm solid #111; padding-left: 1.5mm; line-height: 1; }
+      .qlabel { font-size: 8.5pt; transform: translateY(-50%); font-weight: bold; }
+      .bubble {
+        border: 0.3mm solid #222;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        display: flex; align-items: center; justify-content: center;
+        color: #9a9a9a;
+        font-family: Arial, sans-serif;
+        line-height: 1;
+      }
+      .idwrite { border: 0.3mm solid #444; transform: translateY(-50%); }
+      .sep { border-top: 0.2mm dashed #bbb; }
+      .footer { font-size: 7pt; color: #666; text-align: center; }
+      @media print {
+        body { background: #fff; padding: 0; }
+        .toolbar { display: none; }
+        .page { box-shadow: none; margin: 0; }
+        @page { size: A4; margin: 0; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="toolbar">
+      <button onclick="window.print()">打印 / 保存为 PDF</button>
+      <a href="index.html" id="backLink">返回</a>
+      <span class="tip">打印设置：纸张 A4、缩放 100%（实际大小）、边距“无”、勾选“背景图形”。每位学生一张。</span>
+      <span class="tip warn" id="overflowWarn" style="display: none"></span>
+    </div>
+    <div class="page-wrap"><div class="page" id="page"></div></div>
+
+    <script src="js/layout.js"></script>
+    <script src="js/storage.js"></script>
+    <script src="js/sheet.js"></script>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "appId": "com.paijuantong.examgrader",
+  "appName": "拍卷通",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "allowsLinkPreview": false,
+    "scrollEnabled": true
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

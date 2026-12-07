@@ -1,0 +1,19 @@
+{
+  "name": "paijuantong",
+  "version": "1.0.0",
+  "private": true,
+  "description": "拍卷通：手机拍照批量批改试卷（答题卡离线识别 + AI 手写识别）",
+  "scripts": {
+    "start": "node server.js",
+    "build:www": "node scripts/sync-www.mjs",
+    "ios:sync": "node scripts/sync-www.mjs && npx cap sync ios",
+    "test:e2e": "node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "@capacitor/core": "^7.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.0",
+    "@capacitor/ios": "^7.4.0"
+  }
+}
