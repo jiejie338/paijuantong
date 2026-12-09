@@ -2,7 +2,7 @@
  * service-worker.js - PWA 离线缓存
  * 缓存应用核心静态资源与本地 OpenCV.js，保证答题卡离线批改可用；不拦截 /api/ 请求。
  */
-const CACHE_NAME = "paijuantong-v2.3.0";
+const CACHE_NAME = "paijuantong-v2.4.0";
 const APP_SHELL = [
   "./",
   "index.html",

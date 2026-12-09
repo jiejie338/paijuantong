@@ -62,7 +62,7 @@
   });
 
   // ---------------- 路由 ----------------
-  const SCREENS = ["home", "upload", "editor", "answers", "exam", "review", "stats", "settings"];
+  const SCREENS = ["home", "editor", "answers", "exam", "review", "stats", "settings"];
   let route = { name: "home", param: "" };
 
   function parseHash() {
@@ -85,7 +85,6 @@
     $("fabCmdBtn").classList.toggle("show", ["exam", "review", "answers", "stats"].includes(route.name));
     window.scrollTo(0, 0);
     if (route.name === "home") await renderHome();
-    else if (route.name === "upload") renderUploadChannel();
     else if (route.name === "editor") await renderEditor(route.param || null);
     else if (route.name === "answers") await renderAnswers(route.param);
     else if (route.name === "exam") await renderExamHub(route.param);
@@ -104,7 +103,6 @@
   let homeSelected = new Set();
   let homeExamIds = [];
 
-  $("homeUploadChannelBtn").addEventListener("click", () => go("upload"));
   $("homeNewExamBtn").addEventListener("click", () => go("editor"));
   $("homeScanBlankBtn").addEventListener("click", () => {
     if (!LLM.isConfigured()) {
@@ -158,11 +156,10 @@
       homeSelected.clear();
     }
     const settings = Store.getSettings();
-    $("homeLlmState").textContent = LLM.isConfigured(settings)
-      ? settings.llmUseProxy
-        ? "已启用本地代理"
-        : `已配置：${settings.llmModel}`
-      : "未配置（仅离线涂卡）";
+    const aiOk = LLM.isConfigured(settings);
+    const pill = $("homeAiPill");
+    pill.classList.toggle("ok", aiOk);
+    pill.textContent = aiOk ? (settings.llmUseProxy ? "● AI 代理就绪" : `● ${settings.llmModel || "AI 就绪"}`) : "⚠ 配 AI 接口";
 
     const exams = await Store.getExams();
     homeExamIds = exams.map((e) => e.id);
@@ -179,8 +176,7 @@
     for (const ex of exams) {
       const subs = await Store.getSubmissions(ex.id);
       const qs = Layout.expandQuestions(ex);
-      const full = Grader.fullMarks(qs);
-      const rev = subs.filter((s) => s.status === "review").length;
+      const st = Exporter.computeStats(ex, subs);
       const checked = homeSelected.has(ex.id);
       const div = document.createElement("div");
       div.className = "card exam-item" + (homeBatchMode && checked ? " selected" : "");
@@ -189,10 +185,18 @@
         <div class="exam-dot">${ex.mode === "free" ? "AI" : "卡"}</div>
         <div class="exam-body">
           <div class="exam-title">${esc(ex.title || "未命名试卷")}</div>
-          <div class="exam-meta">${qs.length} 题 · 满分 ${full} · 已收 ${subs.length} 份${rev ? ` · <span style="color:var(--sem-incorrect)">${rev} 待复核</span>` : ""}</div>
+          <div class="exam-meta">${qs.length} 题 · ${subs.length} 份${st.validCount ? ` · 均分 <b>${st.avg}</b>/${st.full}` : ` · 满分 ${st.full}`}${st.reviewCount ? ` · <span style="color:var(--sem-incorrect)">${st.reviewCount} 待复核</span>` : ""}</div>
         </div>
-        ${homeBatchMode ? "" : `<span style="color:var(--text-tertiary)">›</span>`}
+        ${homeBatchMode ? "" : subs.length ? `<button type="button" class="btn btn-secondary btn-xs" data-qexp="${ex.id}">⬇ 导出</button>` : `<span style="color:var(--text-tertiary)">›</span>`}
       `;
+      const qexp = div.querySelector("[data-qexp]");
+      if (qexp) {
+        qexp.addEventListener("click", (e) => {
+          e.stopPropagation();
+          Exporter.exportExcel(ex, subs);
+          toast(`已导出《${ex.title}》Excel 成绩单`);
+        });
+      }
       div.addEventListener("click", () => {
         if (homeBatchMode) {
           if (homeSelected.has(ex.id)) homeSelected.delete(ex.id);
@@ -213,7 +217,7 @@
   let upParsedBlueprint = null;
   let upBusy = false;
 
-  function renderUploadChannel() {
+  function resetUploadChannel() {
     upAnsFiles = [];
     upBlankFiles = [];
     upStuFiles = [];
@@ -221,11 +225,23 @@
     $("upAnsText").value = "";
     $("upExamTitle").value = "";
     $("upPrompt").value = "";
-    $("upAnsStatus").textContent = "上传答案后可直接点底部“开始评分”，也可先点上方按钮预览每题标准答案。";
+    $("upAnsStatus").textContent = "";
     $("upParsedPreview").style.display = "none";
     $("upParsedPreview").innerHTML = "";
+    $("upPasteWrap").style.display = "none";
     renderUploadLists();
   }
+
+  $("upTogglePasteBtn").addEventListener("click", () => {
+    const w = $("upPasteWrap");
+    const open = w.style.display === "none";
+    w.style.display = open ? "block" : "none";
+    if (open) $("upAnsText").focus();
+  });
+  $("upUseBlankAsKeyBtn").addEventListener("click", () => {
+    $("upMoreOpts").open = true;
+    $("upBlankFile").click();
+  });
 
   function fileTag(file) {
     const k = DocParser.kindOf(file);
@@ -263,7 +279,18 @@
       upStuFiles.splice(i, 1);
       renderUploadLists();
     });
-    $("upStuCountBadge").textContent = `${upStuFiles.length} 个文件`;
+    const ansReady = upAnsFiles.length > 0 || upBlankFiles.length > 0 || !!$("upAnsText").value.trim();
+    $("upAnsZone").classList.toggle("has-files", ansReady);
+    $("upAnsZoneTitle").textContent = upAnsFiles.length
+      ? `✓ 已放 ${upAnsFiles.length} 个答案文件（点此继续添加）`
+      : upBlankFiles.length
+        ? `✓ 已放 ${upBlankFiles.length} 个空白卷（AI 将自动出答案）`
+        : "📄 点击选择 或 拖入标准答案";
+    $("upStuZone").classList.toggle("has-files", upStuFiles.length > 0);
+    $("upStuZoneTitle").textContent = upStuFiles.length
+      ? `✓ 已选 ${upStuFiles.length} 个学生试卷文件（点此继续添加）`
+      : "📚 点击批量选择 或 拖入学生试卷";
+    $("upStuCountBadge").textContent = `${upStuFiles.length} 份`;
   }
 
   function bindDropZone(zoneId, inputId, onFiles) {
@@ -314,18 +341,18 @@
   async function ensureUploadBlueprint() {
     if (upParsedBlueprint) return upParsedBlueprint;
     const pasted = $("upAnsText").value.trim();
-    if (!upAnsFiles.length && !pasted) {
-      throw new Error("请先上传标准答案文件，或在输入框粘贴标准答案文字");
+    if (!upAnsFiles.length && !pasted && !upBlankFiles.length) {
+      throw new Error("请先在第 1 步放入标准答案（或粘贴文字 / 上传空白卷）");
     }
     if (!LLM.isConfigured()) {
-      throw new Error("请先到“设置”里配置大模型接口");
+      throw new Error("请先点右上角“配 AI 接口”填好大模型 Key");
     }
     const st = $("upAnsStatus");
-    st.textContent = "正在读取答案文件并解析题目、分值与评分标准…";
-    const ansRef = await DocParser.extractReferenceFiles(upAnsFiles);
+    st.textContent = "正在解析标准答案与分值…";
+    const ansRef = upAnsFiles.length ? await DocParser.extractReferenceFiles(upAnsFiles) : { texts: [], images: [] };
     if (pasted) ansRef.texts.push("【粘贴的标准答案】\n" + pasted);
     const blankRef = upBlankFiles.length ? await DocParser.extractReferenceFiles(upBlankFiles) : { texts: [], images: [] };
-    const titleHint = $("upExamTitle").value.trim() || upAnsFiles[0]?.name?.replace(/\.[^.]+$/, "") || "";
+    const titleHint = $("upExamTitle").value.trim() || upAnsFiles[0]?.name?.replace(/\.[^.]+$/, "") || upBlankFiles[0]?.name?.replace(/\.[^.]+$/, "") || "";
     const bp = await LLM.parseAnswerDocument({
       answerTexts: ansRef.texts,
       answerImages: ansRef.images,
@@ -402,7 +429,8 @@
       btn.textContent = `2/2 正在解析 ${upStuFiles.length} 个学生答卷文件…`;
       const prepared = await DocParser.prepareStudentFiles(upStuFiles, { pdfMode: $("upPdfMode").value });
       await Pipeline.addSubmissions(exam.id, prepared);
-      toast(`已创建试卷并将 ${prepared.length} 份答卷加入自动评分队列`);
+      resetUploadChannel();
+      toast(`已开始批改 ${prepared.length} 份答卷`);
       go("exam", exam.id);
     } catch (e) {
       $("upAnsStatus").textContent = "✗ " + (e.message || e);
@@ -853,8 +881,12 @@
 
     const banner = $("exQueueBanner");
     if (st.pendingCount > 0) {
+      const doneCnt = st.totalSubs - st.pendingCount;
+      const pct = st.totalSubs ? Math.round((doneCnt / st.totalSubs) * 100) : 0;
       banner.style.display = "block";
-      banner.textContent = `后台批改进行中：还有 ${st.pendingCount} 份答卷正在识别…（你可以继续拍照或先复核已完成的）`;
+      $("exQueueText").textContent = `AI 正在批改中：已完成 ${doneCnt} / ${st.totalSubs} 份`;
+      $("exQueuePct").textContent = `${pct}%`;
+      $("exQueueBar").style.width = `${Math.max(8, pct)}%`;
     } else {
       banner.style.display = "none";
     }
@@ -1308,11 +1340,11 @@
             ${txtField}
           </div>
           <div class="score-quick" data-sq="${q.no}">
-            <button type="button" class="btn btn-secondary btn-xs" data-set="0">0分</button>
-            ${q.score >= 2 ? `<button type="button" class="btn btn-secondary btn-xs" data-set="${Grader.round2(q.score / 2)}">半分(${Grader.round2(q.score / 2)})</button>` : ""}
-            <button type="button" class="btn btn-secondary btn-xs" data-set="${q.score}">满分(${q.score})</button>
+            <button type="button" class="btn btn-err-soft btn-xs" data-set="0">✗ 0分</button>
+            ${q.score >= 2 ? `<button type="button" class="btn btn-secondary btn-xs" data-set="${Grader.round2(q.score / 2)}">½ ${Grader.round2(q.score / 2)}分</button>` : ""}
+            <button type="button" class="btn btn-ok-soft btn-xs" data-set="${q.score}">✓ ${q.score}分</button>
             <input type="number" step="0.5" min="0" max="${q.score}" data-sc="${q.no}" value="${r.score ?? 0}" />
-            ${q.type === "essay" ? `<button type="button" class="btn btn-ghost btn-xs" data-ask="${q.no}">💬 指令重评</button>` : ""}
+            ${q.type === "essay" ? `<button type="button" class="btn btn-ghost btn-xs" data-ask="${q.no}">💬 重评</button>` : ""}
           </div>
         `;
       }

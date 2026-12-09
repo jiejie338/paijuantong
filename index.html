@@ -13,53 +13,104 @@
     <link rel="stylesheet" href="css/app.css" />
   </head>
   <body>
-    <!-- ================= 首页 ================= -->
+    <!-- ================= 首页（一屏极速批改台 + 历史试卷） ================= -->
     <section class="screen" id="screen-home">
       <div class="topbar">
         <div class="brand">
           <div class="brand-badge">阅</div>
           <div>
             <div class="brand-name">拍卷通</div>
-            <div class="brand-sub">答题卡离线识别 + AI 手写阅卷</div>
+            <div class="brand-sub">传答案 · 传试卷 · 一键出分</div>
           </div>
         </div>
         <div class="spacer"></div>
-        <button class="btn btn-secondary btn-xs" id="installBtn" style="display: none">安装到桌面</button>
-        <button class="icon-btn" data-nav="settings" aria-label="设置" title="设置">⚙</button>
+        <button type="button" class="ai-pill" id="homeAiPill" data-nav="settings">⚠ 配 AI</button>
+        <button class="btn btn-secondary btn-xs" id="installBtn" style="display: none">装桌面</button>
       </div>
 
-      <button class="hero-wide" id="homeUploadChannelBtn">
-        <div class="hw-icon">📂</div>
-        <div style="flex: 1; min-width: 0">
-          <div class="hc-title">试卷文件上传通道</div>
-          <div class="hc-sub">上传标准答案 + 批量上传学生答卷（PDF / Word / 图片 / TXT）→ 一键自动评分</div>
-        </div>
-        <span style="font-size: 20px; opacity: 0.9">›</span>
-      </button>
-
-      <div class="hero-actions">
-        <button class="hero-card" id="homeScanBlankBtn">
-          <span class="hc-title">📷 扫描空卷建卷</span>
-          <span class="hc-sub">拍空白试卷 · 自动拆题</span>
-        </button>
-        <button class="hero-card" id="homeNewExamBtn">
-          <span class="hc-title">+ 手动新建试卷</span>
-          <span class="hc-sub">自定义题型 · 印答题卡</span>
-        </button>
-      </div>
-      <div class="card card-pad" style="margin-bottom: 14px; padding: 12px 14px; cursor: pointer" data-nav="settings">
-        <div class="row">
-          <div>
-            <div style="font-size: 14px; font-weight: 700">大模型接口</div>
-            <div class="hint" style="margin-top: 2px" id="homeLlmState">未配置（仅离线涂卡）</div>
-          </div>
+      <!-- 一屏极简快速批改台 -->
+      <div class="card quick-card">
+        <div class="step-row">
+          <span class="step-num">1</span>
+          <span class="step-title">放标准答案</span>
           <div class="spacer"></div>
-          <span class="badge badge-info">配置 ›</span>
+          <span class="hint" style="margin: 0" id="upAnsModeTag">图片 / PDF / Word / 粘贴</span>
         </div>
+        <div class="dropzone-compact" id="upAnsZone">
+          <div class="dropzone-title" id="upAnsZoneTitle">📄 点击选择 或 拖入标准答案</div>
+          <div class="dropzone-sub">支持答案照片、PDF、Word (.docx)、TXT</div>
+        </div>
+        <input type="file" id="upAnsFile" accept=".pdf,.docx,.txt,.md,.csv,image/*" multiple hidden />
+        <div class="file-chip-list" id="upAnsList"></div>
+
+        <div class="quick-sub-links">
+          <button type="button" class="link-btn" id="upTogglePasteBtn">✍ 直接粘贴答案文字</button>
+          <button type="button" class="link-btn" id="upUseBlankAsKeyBtn">✨ 没答案？传空白卷自动出答案</button>
+        </div>
+        <div id="upPasteWrap" style="display: none; margin-top: 8px">
+          <textarea class="field" id="upAnsText" placeholder="直接粘贴标准答案，例如：&#10;1. A（3分） 2. B（3分）&#10;3. 光合作用将光能转化为化学能（10分）"></textarea>
+        </div>
+
+        <div class="step-row" style="margin-top: 14px">
+          <span class="step-num">2</span>
+          <span class="step-title">放学生试卷（可一次多选）</span>
+          <div class="spacer"></div>
+          <span class="badge badge-ok" id="upStuCountBadge">0 份</span>
+        </div>
+        <div class="dropzone-compact" id="upStuZone">
+          <div class="dropzone-title" id="upStuZoneTitle">📚 点击批量选择 或 拖入学生试卷</div>
+          <div class="dropzone-sub">支持多张答卷照片、学生 PDF、Word (.docx)、TXT</div>
+        </div>
+        <input type="file" id="upStuFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
+        <div class="file-chip-list" id="upStuList"></div>
+
+        <button type="button" class="btn btn-block quick-start-btn" id="upStartBtn">🚀 一键开始自动批改</button>
+        <div class="hint" id="upAnsStatus" style="margin-top: 8px; text-align: center"></div>
+        <div class="parsed-preview" id="upParsedPreview" style="display: none"></div>
+
+        <details class="more-opts" id="upMoreOpts">
+          <summary>
+            <span>⚙ 更多选项（附带空卷 / PDF 拆页 / 评分指令 / 预览答案）</span>
+            <span>▾</span>
+          </summary>
+          <div class="more-opts-body">
+            <div class="form-row">
+              <div class="row" style="margin-bottom: 6px">
+                <label class="field-label" style="margin: 0">附带空白试卷（自动补全题干与分值）</label>
+                <div class="spacer"></div>
+                <button type="button" class="btn btn-secondary btn-xs" id="upBlankBtn">+ 选空卷</button>
+              </div>
+              <input type="file" id="upBlankFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
+              <div class="file-chip-list" id="upBlankList"></div>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="upPdfMode">多页 PDF 答卷处理方式</label>
+              <select class="field" id="upPdfMode">
+                <option value="per_file">每个 PDF 算 1 位学生（多页合并）</option>
+                <option value="per_page">整本扫描 PDF 按每页拆成 1 位学生</option>
+              </select>
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="upExamTitle">自定义试卷名（留空自动识别）</label>
+              <input type="text" id="upExamTitle" placeholder="留空自动从答案提取" />
+            </div>
+            <div class="form-row">
+              <label class="field-label" for="upPrompt">自定义评分指令（如：错别字不扣分）</label>
+              <textarea class="field" id="upPrompt" placeholder="例如：问答题意思相近即给分，错别字不扣分"></textarea>
+            </div>
+            <button type="button" class="btn btn-secondary btn-block btn-sm" id="upParseAnsBtn">⚡ 先预览解析出的标准答案</button>
+          </div>
+        </details>
+      </div>
+
+      <!-- 离线答题卡 / 扫空卷次级入口 -->
+      <div class="mini-tools">
+        <button type="button" class="mini-tool-btn" id="homeNewExamBtn">🖨 制作离线答题卡</button>
+        <button type="button" class="mini-tool-btn" id="homeScanBlankBtn">📷 扫空卷建卷</button>
       </div>
 
       <div class="section-head">
-        <h2 class="section-title">我的试卷</h2>
+        <h2 class="section-title">最近批改的试卷</h2>
         <div class="row" style="gap: 8px">
           <span class="hint" style="margin: 0" id="homeExamCount"></span>
           <button type="button" class="btn btn-secondary btn-xs" id="homeBatchBtn" style="display: none">批量删除</button>
@@ -74,94 +125,11 @@
       </div>
       <div id="homeExamList"></div>
       <div class="card empty-box" id="homeExamEmpty" style="display: none">
-        还没有试卷。<br />点击上方 <b>“新建试卷”</b>，即可生成可打印答题卡并批量拍照批改。
+        还没有批改记录。<br />在上方拖入 <b>标准答案</b> 和 <b>学生试卷</b>，点一下按钮就能开始自动打分！
       </div>
 
       <div class="footer-credit">
-        数据全部保存在本机浏览器 · 开源 MIT<br />
-        基于 LazyOMR (Dilshan-H) 与 NeuroMark (BobH233) 思路构建
-      </div>
-    </section>
-
-    <!-- ================= 试卷文件上传通道 ================= -->
-    <section class="screen" id="screen-upload">
-      <div class="topbar">
-        <button class="icon-btn" data-nav="home" aria-label="返回">←</button>
-        <h1 class="topbar-title">试卷文件上传通道</h1>
-      </div>
-
-      <div class="card card-pad">
-        <div class="row" style="margin-bottom: 10px">
-          <div style="font-size: 15px; font-weight: 700">1. 上传标准答案文件</div>
-          <div class="spacer"></div>
-          <span class="badge badge-info">必填</span>
-        </div>
-
-        <div class="dropzone" id="upAnsZone">
-          <div class="dropzone-title">点击选择 或 拖入标准答案文件</div>
-          <div class="dropzone-sub">支持 PDF / Word (.docx) / 图片 / TXT，可多选</div>
-        </div>
-        <input type="file" id="upAnsFile" accept=".pdf,.docx,.txt,.md,.csv,image/*" multiple hidden />
-        <div class="file-chip-list" id="upAnsList"></div>
-
-        <div class="form-row" style="margin-top: 10px">
-          <label class="field-label" for="upAnsText">或直接粘贴标准答案文字（与上传文件可任选其一或配合使用）</label>
-          <textarea class="field" id="upAnsText" placeholder="例如：&#10;1. A（3分）&#10;2. B（3分）&#10;3. 光合作用将光能转化为化学能并释放氧气（10分，答出两点各5分）"></textarea>
-        </div>
-
-        <div class="form-row" style="margin-top: 10px">
-          <div class="row" style="margin-bottom: 6px">
-            <label class="field-label" style="margin: 0">附带空白试卷文件（可选，自动补全原题题干与分值）</label>
-            <div class="spacer"></div>
-            <button type="button" class="btn btn-secondary btn-xs" id="upBlankBtn">+ 选择空卷文件</button>
-          </div>
-          <input type="file" id="upBlankFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
-          <div class="file-chip-list" id="upBlankList"></div>
-        </div>
-
-        <button type="button" class="btn btn-secondary btn-block btn-sm" id="upParseAnsBtn" style="margin-top: 10px">
-          ⚡ 预览解析结果（核对标准答案与分值）
-        </button>
-        <div class="hint" id="upAnsStatus">上传答案后可直接点底部“开始评分”，也可先点上方按钮预览每题标准答案。</div>
-        <div class="parsed-preview" id="upParsedPreview" style="display: none"></div>
-      </div>
-
-      <div class="card card-pad">
-        <div class="row" style="margin-bottom: 10px">
-          <div style="font-size: 15px; font-weight: 700">2. 批量上传学生答卷文件</div>
-          <div class="spacer"></div>
-          <span class="badge badge-ok" id="upStuCountBadge">0 份</span>
-        </div>
-
-        <div class="dropzone" id="upStuZone">
-          <div class="dropzone-title">点击批量选择 或 拖入学生答卷</div>
-          <div class="dropzone-sub">支持多张答卷照片 / 学生 PDF / Word (.docx) / TXT</div>
-        </div>
-        <input type="file" id="upStuFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
-
-        <div class="form-row" style="margin-top: 10px">
-          <label class="field-label" for="upPdfMode">遇到多页 PDF 答卷时的处理方式</label>
-          <select class="field" id="upPdfMode">
-            <option value="per_file">每个 PDF 文件算 1 位学生（多页合并批改）</option>
-            <option value="per_page">扫描仪整本 PDF 按每页拆成 1 位学生</option>
-          </select>
-        </div>
-        <div class="file-chip-list" id="upStuList"></div>
-      </div>
-
-      <div class="card card-pad">
-        <div class="form-row">
-          <label class="field-label" for="upExamTitle">试卷名称（留空则自动从答案提取）</label>
-          <input type="text" id="upExamTitle" placeholder="例如：高一生物期中测验" />
-        </div>
-        <div class="form-row">
-          <label class="field-label" for="upPrompt">评分指令（可选）</label>
-          <textarea class="field" id="upPrompt" placeholder="例如：问答题意思相近即给分，错别字不扣分；计算题只看最终结果"></textarea>
-        </div>
-      </div>
-
-      <div class="sticky-bar">
-        <button type="button" class="btn btn-primary btn-block" id="upStartBtn">🚀 根据上传答案开始自动评分</button>
+        数据全部保存在本机 · 开源 MIT
       </div>
     </section>
 
@@ -299,6 +267,7 @@
         <button class="icon-btn" data-nav="home" aria-label="返回">←</button>
         <h1 class="topbar-title" id="exTitle">试卷</h1>
         <div class="spacer"></div>
+        <button class="btn btn-primary btn-xs" id="exExportBtn">⬇ 导出</button>
         <button class="icon-btn" id="exEditBtn" title="编辑试卷">✎</button>
         <button class="icon-btn" id="exDeleteBtn" title="删除试卷">🗑</button>
       </div>
@@ -322,16 +291,24 @@
         </div>
       </div>
 
-      <div class="warn-banner" id="exQueueBanner" style="display: none"></div>
+      <div class="progress-card" id="exQueueBanner" style="display: none">
+        <div class="row" style="font-size: 13px; font-weight: 600">
+          <span id="exQueueText">正在批改…</span>
+          <div class="spacer"></div>
+          <span id="exQueuePct">0%</span>
+        </div>
+        <div class="bar-track"><div class="bar-fill" id="exQueueBar" style="width: 0%"></div></div>
+      </div>
 
-      <div class="action-grid">
-        <button class="btn btn-primary btn-sm" id="exCamBtn">📷 批量连拍</button>
-        <button class="btn btn-primary btn-sm" id="exUploadBtn">📂 上传试卷文件</button>
-        <button class="btn btn-secondary btn-sm" id="exSheetBtn">🖨 打印答题卡</button>
-        <button class="btn btn-secondary btn-sm" id="exAnsBtn">✓ 标准答案与细则</button>
-        <button class="btn btn-secondary btn-sm" id="exCmdBtn">💬 AI 阅卷指令</button>
-        <button class="btn btn-secondary btn-sm" id="exStatsBtn">📊 错题统计</button>
-        <button class="btn btn-secondary btn-sm" id="exExportBtn" style="grid-column: span 2">⬇ 导出 Excel 成绩单</button>
+      <div class="action-grid" style="margin-bottom: 10px">
+        <button class="btn btn-primary btn-sm" id="exUploadBtn">📂 传卷继续批</button>
+        <button class="btn btn-primary btn-sm" id="exCamBtn">📷 拍照连拍</button>
+      </div>
+      <div class="hub-tools-strip">
+        <button type="button" class="hub-tool" id="exAnsBtn"><span class="ic">✓</span>标准答案</button>
+        <button type="button" class="hub-tool" id="exCmdBtn"><span class="ic">💬</span>改口径</button>
+        <button type="button" class="hub-tool" id="exStatsBtn"><span class="ic">📊</span>错题统计</button>
+        <button type="button" class="hub-tool" id="exSheetBtn"><span class="ic">🖨</span>答题卡</button>
       </div>
       <input type="file" id="exFileInput" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
 

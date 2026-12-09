@@ -626,16 +626,15 @@ try {
 
   await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#home`);
   await page.waitForSelector("#screen-home.active");
-  await page.click("#homeUploadChannelBtn");
-  await page.waitForSelector("#screen-upload.active");
 
-  // 上传 .docx 标准答案并预览解析
+  // 直接在首页上传 .docx 标准答案（无需跳二级页面），并在更多选项里预览解析
   await page.setInputFiles("#upAnsFile", ansDocxPath);
+  await page.click("#upMoreOpts > summary");
   await page.click("#upParseAnsBtn");
   await page.waitForFunction(() => document.querySelector("#upAnsStatus").textContent.includes("已解析出 3 道题"), { timeout: 15000 });
   assert.ok((await page.locator("#upParsedPreview").textContent()).includes("牛顿第一定律"), "解析预览应包含标准答案内容");
 
-  // 批量上传 .docx 与 2页 .pdf 学生答卷并启动自动评分
+  // 直接在首页批量上传 .docx 与 2页 .pdf 学生答卷并一键开始批改
   await page.setInputFiles("#upStuFile", [stuDocxPath, stuPdfPath]);
   await page.click("#upStartBtn");
   await page.waitForSelector("#screen-exam.active", { timeout: 20000 });
