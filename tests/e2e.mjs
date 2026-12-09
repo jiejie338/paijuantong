@@ -313,7 +313,7 @@ try {
   page.on("dialog", (d) => d.accept());
 
   await page.goto(`http://127.0.0.1:${APP_PORT}/index.html`, { waitUntil: "networkidle" });
-  assert.equal(await page.title(), "拍卷通 · AI 拍照批量阅卷");
+  assert.equal(await page.title(), "阿昕酱拍卷通 · AI 拍照批量阅卷");
 
   // ---------- 3. 配置大模型设置并测试连接（走 server.js 代理） ----------
   await page.click('[data-nav="settings"]');

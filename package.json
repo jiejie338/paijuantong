@@ -2,7 +2,7 @@
   "name": "paijuantong",
   "version": "1.0.0",
   "private": true,
-  "description": "拍卷通：手机拍照批量批改试卷（答题卡离线识别 + AI 手写识别）",
+  "description": "阿昕酱拍卷通：手机拍照批量批改试卷（答题卡离线识别 + AI 手写识别）",
   "scripts": {
     "start": "node server.js",
     "build:www": "node scripts/sync-www.mjs",

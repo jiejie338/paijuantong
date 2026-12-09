@@ -232,7 +232,7 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`拍卷通已启动：`);
+  console.log(`阿昕酱拍卷通已启动：`);
   console.log(`  本机访问：http://localhost:${PORT}`);
   const nets = os.networkInterfaces();
   for (const list of Object.values(nets)) {
