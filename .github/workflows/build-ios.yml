@@ -16,7 +16,7 @@ concurrency:
 jobs:
   build-ios:
     name: 打包 iOS 安装包 (.ipa)
-    runs-on: macos-latest
+    runs-on: macos-26
 
     steps:
       - name: 拉取代码
