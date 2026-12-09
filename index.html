@@ -60,7 +60,17 @@
 
       <div class="section-head">
         <h2 class="section-title">我的试卷</h2>
-        <span class="hint" style="margin: 0" id="homeExamCount"></span>
+        <div class="row" style="gap: 8px">
+          <span class="hint" style="margin: 0" id="homeExamCount"></span>
+          <button type="button" class="btn btn-secondary btn-xs" id="homeBatchBtn" style="display: none">批量删除</button>
+        </div>
+      </div>
+      <div class="batch-bar" id="homeBatchBar" style="display: none">
+        <button type="button" class="btn btn-secondary btn-xs" id="homeSelectAllBtn">全选</button>
+        <span class="hint" style="margin: 0" id="homeSelInfo">已选 0 份</span>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-danger btn-xs" id="homeDelSelBtn" disabled>删除所选</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="homeBatchCancelBtn">完成</button>
       </div>
       <div id="homeExamList"></div>
       <div class="card empty-box" id="homeExamEmpty" style="display: none">
@@ -325,11 +335,22 @@
       </div>
       <input type="file" id="exFileInput" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
 
-      <div class="filter-bar" id="exFilters">
-        <button class="filter-chip active" data-filter="all">全部</button>
-        <button class="filter-chip" data-filter="review">待复核</button>
-        <button class="filter-chip" data-filter="error">失败</button>
-        <button class="filter-chip" data-filter="done">已完成</button>
+      <div class="row" style="gap: 8px; margin-bottom: 10px">
+        <div class="filter-bar" id="exFilters" style="margin-bottom: 0; flex: 1">
+          <button class="filter-chip active" data-filter="all">全部</button>
+          <button class="filter-chip" data-filter="review">待复核</button>
+          <button class="filter-chip" data-filter="error">失败</button>
+          <button class="filter-chip" data-filter="done">已完成</button>
+        </div>
+        <button type="button" class="btn btn-secondary btn-xs" id="exBatchBtn" style="display: none; flex-shrink: 0">批量删除</button>
+      </div>
+      <div class="batch-bar" id="exBatchBar" style="display: none">
+        <button type="button" class="btn btn-secondary btn-xs" id="exSelectAllBtn">全选</button>
+        <span class="hint" style="margin: 0" id="exSelInfo">已选 0 份</span>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-danger btn-xs" id="exDelErrBtn" style="display: none">删失败卷</button>
+        <button type="button" class="btn btn-danger btn-xs" id="exDelSelBtn" disabled>删除所选</button>
+        <button type="button" class="btn btn-secondary btn-xs" id="exBatchCancelBtn">完成</button>
       </div>
 
       <div class="card" id="exSubList"></div>

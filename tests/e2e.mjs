@@ -668,9 +668,29 @@ try {
   await page.waitForFunction(() => document.querySelector("#revPageInfo").textContent === "第 2 / 2 页");
   console.log("✓ 试卷文件上传通道（.docx 标准答案 + .docx/多页 .pdf 批量自动评分 + 复核预览）全部通过！");
 
+  // ---------- 17. 新功能验证：答卷批量删除 + 首页试卷批量删除 ----------
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#exam:${uploadExamId}`);
+  await page.waitForSelector("#screen-exam.active");
+  await page.click("#exBatchBtn");
+  await page.waitForSelector("#exBatchBar", { state: "visible" });
+  await page.click("#exSelectAllBtn");
+  await page.click("#exDelSelBtn");
+  await page.waitForFunction(() => document.querySelector("#exKpiCount").textContent === "0");
+
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#home`);
+  await page.waitForSelector("#screen-home.active");
+  const beforeCount = await page.locator("#homeExamList .exam-item").count();
+  assert.equal(beforeCount, 3, "此时首页应有 3 份试卷");
+  await page.click("#homeBatchBtn");
+  await page.locator("#homeExamList .exam-item").nth(0).click();
+  await page.locator("#homeExamList .exam-item").nth(1).click();
+  await page.click("#homeDelSelBtn");
+  await page.waitForFunction(() => document.querySelectorAll("#homeExamList .exam-item").length === 1);
+  console.log("✓ 批量删除答卷与批量删除试卷全部通过！");
+
   assert.equal(consoleErrors.length, 0, "存在控制台报错：" + consoleErrors.join("; "));
   assert.equal(pageErrors.length, 0, "存在页面异常：" + pageErrors.join("; "));
-  console.log(`\n🎉 全部 16 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
+  console.log(`\n🎉 全部 17 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
 } finally {
   fs.rmSync(path.join(ROOT, "tests", "tmp"), { recursive: true, force: true });
   await browser.close();

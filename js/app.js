@@ -100,6 +100,10 @@
 
   // ================= 首页 =================
   let autoTriggerBlankScan = false;
+  let homeBatchMode = false;
+  let homeSelected = new Set();
+  let homeExamIds = [];
+
   $("homeUploadChannelBtn").addEventListener("click", () => go("upload"));
   $("homeNewExamBtn").addEventListener("click", () => go("editor"));
   $("homeScanBlankBtn").addEventListener("click", () => {
@@ -112,7 +116,47 @@
     go("editor");
   });
 
-  async function renderHome() {
+  function updateHomeBatchBar() {
+    $("homeBatchBar").style.display = homeBatchMode ? "flex" : "none";
+    $("homeBatchBtn").style.display = !homeBatchMode && homeExamIds.length ? "" : "none";
+    const n = homeSelected.size;
+    $("homeSelInfo").textContent = `已选 ${n} 份`;
+    $("homeDelSelBtn").disabled = n === 0;
+    $("homeDelSelBtn").textContent = n ? `删除所选 (${n})` : "删除所选";
+    $("homeSelectAllBtn").textContent = n && n === homeExamIds.length ? "取消全选" : "全选";
+  }
+
+  $("homeBatchBtn").addEventListener("click", () => {
+    homeBatchMode = true;
+    homeSelected.clear();
+    renderHome(true);
+  });
+  $("homeBatchCancelBtn").addEventListener("click", () => {
+    homeBatchMode = false;
+    homeSelected.clear();
+    renderHome(true);
+  });
+  $("homeSelectAllBtn").addEventListener("click", () => {
+    if (homeSelected.size === homeExamIds.length) homeSelected.clear();
+    else homeExamIds.forEach((id) => homeSelected.add(id));
+    renderHome(true);
+  });
+  $("homeDelSelBtn").addEventListener("click", async () => {
+    const ids = [...homeSelected];
+    if (!ids.length) return;
+    if (!confirm(`确定删除选中的 ${ids.length} 份试卷及其全部答卷吗？此操作不可撤销。`)) return;
+    for (const id of ids) await Store.deleteExam(id);
+    homeBatchMode = false;
+    homeSelected.clear();
+    toast(`已批量删除 ${ids.length} 份试卷`);
+    await renderHome();
+  });
+
+  async function renderHome(keepBatch = false) {
+    if (!keepBatch) {
+      homeBatchMode = false;
+      homeSelected.clear();
+    }
     const settings = Store.getSettings();
     $("homeLlmState").textContent = LLM.isConfigured(settings)
       ? settings.llmUseProxy
@@ -121,27 +165,43 @@
       : "未配置（仅离线涂卡）";
 
     const exams = await Store.getExams();
+    homeExamIds = exams.map((e) => e.id);
+    if (!exams.length) {
+      homeBatchMode = false;
+      homeSelected.clear();
+    }
     $("homeExamCount").textContent = exams.length ? `共 ${exams.length} 份` : "";
     const list = $("homeExamList");
     list.innerHTML = "";
     $("homeExamEmpty").style.display = exams.length ? "none" : "block";
+    updateHomeBatchBar();
 
     for (const ex of exams) {
       const subs = await Store.getSubmissions(ex.id);
       const qs = Layout.expandQuestions(ex);
       const full = Grader.fullMarks(qs);
       const rev = subs.filter((s) => s.status === "review").length;
+      const checked = homeSelected.has(ex.id);
       const div = document.createElement("div");
-      div.className = "card exam-item";
+      div.className = "card exam-item" + (homeBatchMode && checked ? " selected" : "");
       div.innerHTML = `
+        ${homeBatchMode ? `<div class="sel-check ${checked ? "checked" : ""}">✓</div>` : ""}
         <div class="exam-dot">${ex.mode === "free" ? "AI" : "卡"}</div>
         <div class="exam-body">
           <div class="exam-title">${esc(ex.title || "未命名试卷")}</div>
           <div class="exam-meta">${qs.length} 题 · 满分 ${full} · 已收 ${subs.length} 份${rev ? ` · <span style="color:var(--sem-incorrect)">${rev} 待复核</span>` : ""}</div>
         </div>
-        <span style="color:var(--text-tertiary)">›</span>
+        ${homeBatchMode ? "" : `<span style="color:var(--text-tertiary)">›</span>`}
       `;
-      div.addEventListener("click", () => go("exam", ex.id));
+      div.addEventListener("click", () => {
+        if (homeBatchMode) {
+          if (homeSelected.has(ex.id)) homeSelected.delete(ex.id);
+          else homeSelected.add(ex.id);
+          renderHome(true);
+        } else {
+          go("exam", ex.id);
+        }
+      });
       list.appendChild(div);
     }
   }
@@ -717,8 +777,14 @@
   // ================= 试卷工作台 =================
   let hubExam = null;
   let hubFilter = "all";
+  let hubBatchMode = false;
+  let hubSelected = new Set();
+  let hubVisibleSubIds = [];
+  let hubErrorSubIds = [];
 
   async function renderExamHub(examId) {
+    hubBatchMode = false;
+    hubSelected.clear();
     hubExam = await Store.getExam(examId);
     if (!hubExam) return go("home");
     $("exTitle").textContent = hubExam.title;
@@ -726,6 +792,55 @@
     await Pipeline.resume(examId);
     await refreshHubList();
   }
+
+  function updateHubBatchBar(totalSubs) {
+    $("exBatchBar").style.display = hubBatchMode ? "flex" : "none";
+    $("exBatchBtn").style.display = !hubBatchMode && totalSubs > 0 ? "" : "none";
+    const n = hubSelected.size;
+    $("exSelInfo").textContent = `已选 ${n} 份`;
+    $("exDelSelBtn").disabled = n === 0;
+    $("exDelSelBtn").textContent = n ? `删除所选 (${n})` : "删除所选";
+    const allVisSelected = hubVisibleSubIds.length > 0 && hubVisibleSubIds.every((id) => hubSelected.has(id));
+    $("exSelectAllBtn").textContent = allVisSelected ? "取消全选" : "全选";
+    $("exDelErrBtn").style.display = hubErrorSubIds.length ? "" : "none";
+    $("exDelErrBtn").textContent = `删失败卷 (${hubErrorSubIds.length})`;
+  }
+
+  $("exBatchBtn").addEventListener("click", () => {
+    hubBatchMode = true;
+    hubSelected.clear();
+    refreshHubList();
+  });
+  $("exBatchCancelBtn").addEventListener("click", () => {
+    hubBatchMode = false;
+    hubSelected.clear();
+    refreshHubList();
+  });
+  $("exSelectAllBtn").addEventListener("click", () => {
+    const allVisSelected = hubVisibleSubIds.length > 0 && hubVisibleSubIds.every((id) => hubSelected.has(id));
+    if (allVisSelected) hubVisibleSubIds.forEach((id) => hubSelected.delete(id));
+    else hubVisibleSubIds.forEach((id) => hubSelected.add(id));
+    refreshHubList();
+  });
+  $("exDelSelBtn").addEventListener("click", async () => {
+    const ids = [...hubSelected];
+    if (!ids.length) return;
+    if (!confirm(`确定删除选中的 ${ids.length} 份学生答卷吗？`)) return;
+    for (const id of ids) await Store.deleteSubmission(id);
+    hubBatchMode = false;
+    hubSelected.clear();
+    toast(`已批量删除 ${ids.length} 份答卷`);
+    await refreshHubList();
+  });
+  $("exDelErrBtn").addEventListener("click", async () => {
+    const ids = [...hubErrorSubIds];
+    if (!ids.length) return;
+    if (!confirm(`确定一键删除全部 ${ids.length} 份识别失败的答卷吗？`)) return;
+    for (const id of ids) await Store.deleteSubmission(id);
+    hubSelected.clear();
+    toast(`已清理 ${ids.length} 份失败答卷`);
+    await refreshHubList();
+  });
 
   async function refreshHubList() {
     if (!hubExam) return;
@@ -748,14 +863,24 @@
       if (hubFilter === "all") return true;
       return s.status === hubFilter;
     });
+    const allIds = new Set(subs.map((s) => s.id));
+    for (const sid of [...hubSelected]) {
+      if (!allIds.has(sid)) hubSelected.delete(sid);
+    }
+    hubVisibleSubIds = filtered.map((s) => s.id);
+    hubErrorSubIds = subs.filter((s) => s.status === "error").map((s) => s.id);
+    if (!subs.length) hubBatchMode = false;
+    updateHubBatchBar(subs.length);
+
     const list = $("exSubList");
     list.innerHTML = "";
     $("exSubEmpty").style.display = filtered.length ? "none" : "block";
     list.style.display = filtered.length ? "block" : "none";
 
     filtered.forEach((s, i) => {
+      const checked = hubSelected.has(s.id);
       const row = document.createElement("div");
-      row.className = "sub-row";
+      row.className = "sub-row" + (hubBatchMode && checked ? " selected" : "");
       const badgeCls =
         s.status === "done"
           ? "badge-ok"
@@ -765,6 +890,7 @@
               ? "badge-err"
               : "badge-info";
       row.innerHTML = `
+        ${hubBatchMode ? `<div class="sel-check ${checked ? "checked" : ""}">✓</div>` : ""}
         <div class="exam-body">
           <div class="exam-title">${esc(s.name || `第 ${i + 1} 份答卷`)} ${s.studentId ? `<span style="font-size:12px;color:var(--text-secondary);font-weight:500">#${esc(s.studentId)}</span>` : ""}</div>
           <div class="exam-meta">
@@ -774,7 +900,15 @@
         </div>
         <div class="sub-score">${s.status === "done" || s.status === "review" ? s.total : "—"}</div>
       `;
-      row.addEventListener("click", () => go("review", `${hubExam.id}/${s.id}`));
+      row.addEventListener("click", () => {
+        if (hubBatchMode) {
+          if (hubSelected.has(s.id)) hubSelected.delete(s.id);
+          else hubSelected.add(s.id);
+          refreshHubList();
+        } else {
+          go("review", `${hubExam.id}/${s.id}`);
+        }
+      });
       list.appendChild(row);
     });
   }

@@ -1023,3 +1023,38 @@ html[data-theme="dark"] .badge-warn {
   color: #fff;
   font-size: 12px;
 }
+
+/* ---- 批量删除选择模式 ---- */
+.batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1.5px solid var(--accent-soft);
+  border-radius: var(--radius-md);
+  padding: 9px 12px;
+  margin-bottom: 10px;
+}
+.sel-check {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 2px solid var(--separator-strong);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: transparent;
+  background: var(--surface-2);
+}
+.sel-check.checked {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.exam-item.selected,
+.sub-row.selected {
+  background: var(--sem-incorrect-soft);
+}
