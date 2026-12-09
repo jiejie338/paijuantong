@@ -26,21 +26,58 @@
   const TYPE_LABEL = { single: "单选题", multi: "多选题", tf: "判断题", fill: "填空题", calc: "计算题", essay: "问答题", name: "姓名" };
   const VALID_TYPES = new Set(["single", "multi", "tf", "fill", "calc", "essay"]);
 
+  function cleanBaseUrl(raw) {
+    return String(raw || "")
+      .trim()
+      .replace(/\/+$/, "")
+      .replace(/\/chat\/completions$/i, "");
+  }
+
+  function cleanApiKey(raw) {
+    return String(raw || "")
+      .trim()
+      .replace(/^Bearer\s+/i, "");
+  }
+
   function isConfigured(settings = Store.getSettings()) {
     if (settings.llmUseProxy) return true;
-    return !!(settings.llmBaseUrl && settings.llmModel && settings.llmApiKey);
+    return !!(cleanBaseUrl(settings.llmBaseUrl) && String(settings.llmModel || "").trim() && cleanApiKey(settings.llmApiKey));
+  }
+
+  function friendlyHttpError(status, txt) {
+    const snippet = String(txt || "").slice(0, 260);
+    if (status === 401) return `认证失败 (401)：请检查 API Key 是否填对、是否过期或余额不足。详情：${snippet}`;
+    if (status === 403) return `无权限访问 (403)：该 Key 可能未开通此模型或账号受限。详情：${snippet}`;
+    if (status === 404) return `地址或模型不存在 (404)：请检查“接口地址”和“视觉模型名称”是否正确。详情：${snippet}`;
+    if (status === 429) return `请求过多或额度已用尽 (429)：请检查账号余额/限速。详情：${snippet}`;
+    return `大模型接口返回 ${status}：${snippet}`;
   }
 
   async function chat(messages, { settings = Store.getSettings(), timeoutMs = 120000, json = true } = {}) {
-    if (!isConfigured(settings)) throw new Error("还没有配置大模型接口，请到“设置”里填写");
-    const url = settings.llmUseProxy ? "api/llm/chat/completions" : settings.llmBaseUrl.replace(/\/+$/, "") + "/chat/completions";
-    const headers = { "Content-Type": "application/json" };
-    if (settings.llmApiKey) headers.Authorization = "Bearer " + settings.llmApiKey;
-    if (settings.llmUseProxy && settings.llmBaseUrl) headers["X-Target-Base-Url"] = settings.llmBaseUrl.replace(/\/+$/, "");
-    const body = { model: settings.llmModel || undefined, messages, temperature: 0 };
+    if (!isConfigured(settings)) throw new Error("还没有配置完整的大模型接口，请到“设置”填写接口地址、模型名称和 API Key");
+    const base = cleanBaseUrl(settings.llmBaseUrl);
+    const key = cleanApiKey(settings.llmApiKey);
+    const model = String(settings.llmModel || "").trim();
+    if (model.includes("填写推理接入点")) {
+      throw new Error("豆包模型需要先在火山方舟控制台创建推理接入点，并把“视觉模型名称”改成你的接入点 ID（ep-...）");
+    }
+
+    const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    const canFallbackProxy = !isNative && /^https?:$/.test(location.protocol) && !settings.llmUseProxy;
+    let useProxy = !!settings.llmUseProxy;
+
+    const buildReq = (proxyMode) => {
+      const url = proxyMode ? "api/llm/chat/completions" : base + "/chat/completions";
+      const headers = { "Content-Type": "application/json" };
+      if (key) headers.Authorization = "Bearer " + key;
+      if (proxyMode && base) headers["X-Target-Base-Url"] = base;
+      const body = { model: model || undefined, messages, temperature: 0 };
+      return { url, headers, body };
+    };
 
     let lastErr;
     for (let attempt = 0; attempt < 3; attempt++) {
+      const { url, headers, body } = buildReq(useProxy);
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       try {
@@ -48,7 +85,7 @@
         clearTimeout(timer);
         if (!res.ok) {
           const txt = await res.text().catch(() => "");
-          const err = new Error(`大模型接口返回 ${res.status}：${txt.slice(0, 300)}`);
+          const err = new Error(friendlyHttpError(res.status, txt));
           err.status = res.status;
           if (res.status === 429 || res.status >= 500) {
             lastErr = err;
@@ -63,8 +100,13 @@
         return json ? parseJson(content) : content;
       } catch (e) {
         clearTimeout(timer);
-        if (e.name === "AbortError") lastErr = new Error("大模型请求超时");
-        else if (e instanceof TypeError) lastErr = new Error("无法连接大模型接口（网络不通或该服务不允许浏览器跨域调用，可在设置里开启“通过代理转发”）");
+        if (e instanceof TypeError && !useProxy && canFallbackProxy) {
+          // 浏览器直连遇到 CORS 跨域或网络阻断时，自动回退同源本地代理转发
+          useProxy = true;
+          continue;
+        }
+        if (e.name === "AbortError") lastErr = new Error("大模型请求超时，请检查网络或代理连接");
+        else if (e instanceof TypeError) lastErr = new Error("无法连接大模型接口（网络不通、浏览器跨域拦截，或未通过 node server.js 启动本地代理）");
         else throw e;
       }
     }
