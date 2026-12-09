@@ -62,7 +62,7 @@
   });
 
   // ---------------- 路由 ----------------
-  const SCREENS = ["home", "editor", "answers", "exam", "review", "stats", "settings"];
+  const SCREENS = ["home", "upload", "editor", "answers", "exam", "review", "stats", "settings"];
   let route = { name: "home", param: "" };
 
   function parseHash() {
@@ -85,6 +85,7 @@
     $("fabCmdBtn").classList.toggle("show", ["exam", "review", "answers", "stats"].includes(route.name));
     window.scrollTo(0, 0);
     if (route.name === "home") await renderHome();
+    else if (route.name === "upload") renderUploadChannel();
     else if (route.name === "editor") await renderEditor(route.param || null);
     else if (route.name === "answers") await renderAnswers(route.param);
     else if (route.name === "exam") await renderExamHub(route.param);
@@ -99,6 +100,7 @@
 
   // ================= 首页 =================
   let autoTriggerBlankScan = false;
+  $("homeUploadChannelBtn").addEventListener("click", () => go("upload"));
   $("homeNewExamBtn").addEventListener("click", () => go("editor"));
   $("homeScanBlankBtn").addEventListener("click", () => {
     if (!LLM.isConfigured()) {
@@ -143,6 +145,214 @@
       list.appendChild(div);
     }
   }
+
+  // ================= 试卷文件上传通道 =================
+  let upAnsFiles = [];
+  let upBlankFiles = [];
+  let upStuFiles = [];
+  let upParsedBlueprint = null;
+  let upBusy = false;
+
+  function renderUploadChannel() {
+    upAnsFiles = [];
+    upBlankFiles = [];
+    upStuFiles = [];
+    upParsedBlueprint = null;
+    $("upAnsText").value = "";
+    $("upExamTitle").value = "";
+    $("upPrompt").value = "";
+    $("upAnsStatus").textContent = "上传答案后可直接点底部“开始评分”，也可先点上方按钮预览每题标准答案。";
+    $("upParsedPreview").style.display = "none";
+    $("upParsedPreview").innerHTML = "";
+    renderUploadLists();
+  }
+
+  function fileTag(file) {
+    const k = DocParser.kindOf(file);
+    return { pdf: "PDF", docx: "Word", text: "文本", image: "图片" }[k] || "文件";
+  }
+
+  function renderFileChips(containerId, list, onRemove) {
+    const wrap = $(containerId);
+    wrap.innerHTML = "";
+    list.forEach((f, idx) => {
+      const row = document.createElement("div");
+      row.className = "file-chip";
+      row.innerHTML = `
+        <span class="badge badge-info">${fileTag(f)}</span>
+        <span class="file-chip-name">${esc(f.name)}</span>
+        <button type="button" class="btn btn-danger btn-xs" data-rm="${idx}">移除</button>
+      `;
+      row.querySelector("[data-rm]").addEventListener("click", () => onRemove(idx));
+      wrap.appendChild(row);
+    });
+  }
+
+  function renderUploadLists() {
+    renderFileChips("upAnsList", upAnsFiles, (i) => {
+      upAnsFiles.splice(i, 1);
+      upParsedBlueprint = null;
+      renderUploadLists();
+    });
+    renderFileChips("upBlankList", upBlankFiles, (i) => {
+      upBlankFiles.splice(i, 1);
+      upParsedBlueprint = null;
+      renderUploadLists();
+    });
+    renderFileChips("upStuList", upStuFiles, (i) => {
+      upStuFiles.splice(i, 1);
+      renderUploadLists();
+    });
+    $("upStuCountBadge").textContent = `${upStuFiles.length} 个文件`;
+  }
+
+  function bindDropZone(zoneId, inputId, onFiles) {
+    const zone = $(zoneId);
+    const input = $(inputId);
+    zone.addEventListener("click", () => input.click());
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      zone.classList.add("dragover");
+    });
+    zone.addEventListener("dragleave", () => zone.classList.remove("dragover"));
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      zone.classList.remove("dragover");
+      const files = [...(e.dataTransfer?.files || [])];
+      if (files.length) onFiles(files);
+    });
+    input.addEventListener("change", (e) => {
+      const files = [...e.target.files];
+      e.target.value = "";
+      if (files.length) onFiles(files);
+    });
+  }
+
+  bindDropZone("upAnsZone", "upAnsFile", (files) => {
+    upAnsFiles.push(...files);
+    upParsedBlueprint = null;
+    if (!$("upExamTitle").value.trim() && files[0]) {
+      $("upExamTitle").value = files[0].name.replace(/\.[^.]+$/, "").replace(/(参考)?答案|标准答案/g, "").trim();
+    }
+    renderUploadLists();
+  });
+  bindDropZone("upStuZone", "upStuFile", (files) => {
+    upStuFiles.push(...files);
+    renderUploadLists();
+  });
+  $("upBlankBtn").addEventListener("click", () => $("upBlankFile").click());
+  $("upBlankFile").addEventListener("change", (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    if (!files.length) return;
+    upBlankFiles.push(...files);
+    upParsedBlueprint = null;
+    renderUploadLists();
+  });
+  $("upAnsText").addEventListener("input", () => (upParsedBlueprint = null));
+
+  async function ensureUploadBlueprint() {
+    if (upParsedBlueprint) return upParsedBlueprint;
+    const pasted = $("upAnsText").value.trim();
+    if (!upAnsFiles.length && !pasted) {
+      throw new Error("请先上传标准答案文件，或在输入框粘贴标准答案文字");
+    }
+    if (!LLM.isConfigured()) {
+      throw new Error("请先到“设置”里配置大模型接口");
+    }
+    const st = $("upAnsStatus");
+    st.textContent = "正在读取答案文件并解析题目、分值与评分标准…";
+    const ansRef = await DocParser.extractReferenceFiles(upAnsFiles);
+    if (pasted) ansRef.texts.push("【粘贴的标准答案】\n" + pasted);
+    const blankRef = upBlankFiles.length ? await DocParser.extractReferenceFiles(upBlankFiles) : { texts: [], images: [] };
+    const titleHint = $("upExamTitle").value.trim() || upAnsFiles[0]?.name?.replace(/\.[^.]+$/, "") || "";
+    const bp = await LLM.parseAnswerDocument({
+      answerTexts: ansRef.texts,
+      answerImages: ansRef.images,
+      blankTexts: blankRef.texts,
+      blankImages: blankRef.images,
+      titleHint,
+      instruction: $("upPrompt").value.trim(),
+    });
+    upParsedBlueprint = bp;
+    if (!$("upExamTitle").value.trim()) $("upExamTitle").value = bp.title;
+    renderParsedPreview(bp);
+    return bp;
+  }
+
+  function renderParsedPreview(bp) {
+    const qs = Layout.expandQuestions({ sections: bp.sections, questionTexts: bp.questionTexts, answers: bp.answers, rubrics: bp.rubrics });
+    const full = Grader.fullMarks(qs);
+    $("upAnsStatus").textContent = `✓ 已解析出 ${qs.length} 道题，满分 ${full} 分（试卷名称：${bp.title}）`;
+    const box = $("upParsedPreview");
+    box.style.display = "block";
+    box.innerHTML = qs
+      .map((q) => {
+        const lbl = Layout.TYPE_INFO[q.type]?.label || q.type;
+        return `<div class="parsed-q">
+          <b>第 ${q.no} 题</b> <span class="ans-type">${lbl} · ${q.score}分</span>
+          ${q.questionText ? `<div style="color:var(--text-secondary)">题干：${esc(q.questionText)}</div>` : ""}
+          <div>答案：<b>${esc(String(q.answer || "未提取"))}</b></div>
+          ${q.rubric ? `<div style="color:var(--text-secondary)">采分点：${esc(q.rubric)}</div>` : ""}
+        </div>`;
+      })
+      .join("");
+  }
+
+  $("upParseAnsBtn").addEventListener("click", async () => {
+    if (upBusy) return;
+    upBusy = true;
+    $("upParseAnsBtn").disabled = true;
+    try {
+      await ensureUploadBlueprint();
+      toast("标准答案解析完成");
+    } catch (e) {
+      $("upAnsStatus").textContent = "✗ " + (e.message || e);
+      toast(e.message || "解析失败");
+    } finally {
+      upBusy = false;
+      $("upParseAnsBtn").disabled = false;
+    }
+  });
+
+  $("upStartBtn").addEventListener("click", async () => {
+    if (upBusy) return;
+    if (!upStuFiles.length) return toast("请至少上传 1 份学生答卷文件");
+    upBusy = true;
+    const btn = $("upStartBtn");
+    btn.disabled = true;
+    const origText = btn.textContent;
+    try {
+      btn.textContent = "1/2 正在解析标准答案…";
+      const bp = await ensureUploadBlueprint();
+      const exam = await Store.saveExam({
+        title: $("upExamTitle").value.trim() || bp.title,
+        date: new Date().toISOString().slice(0, 10),
+        mode: "free",
+        idDigits: 0,
+        sections: bp.sections,
+        options: { multiRule: "partial", partialRatio: 0.5, semanticFill: false },
+        customPrompt: $("upPrompt").value.trim(),
+        roster: "",
+        questionTexts: bp.questionTexts,
+        answers: bp.answers,
+        rubrics: bp.rubrics,
+      });
+
+      btn.textContent = `2/2 正在解析 ${upStuFiles.length} 个学生答卷文件…`;
+      const prepared = await DocParser.prepareStudentFiles(upStuFiles, { pdfMode: $("upPdfMode").value });
+      await Pipeline.addSubmissions(exam.id, prepared);
+      toast(`已创建试卷并将 ${prepared.length} 份答卷加入自动评分队列`);
+      go("exam", exam.id);
+    } catch (e) {
+      $("upAnsStatus").textContent = "✗ " + (e.message || e);
+      toast(e.message || "启动评分失败");
+    } finally {
+      upBusy = false;
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  });
 
   // ================= 新建 / 编辑试卷 =================
   let editingExam = null;
@@ -604,9 +814,14 @@
     const files = [...e.target.files];
     e.target.value = "";
     if (!files.length) return;
-    await Pipeline.addPhotos(hubExam.id, files);
-    toast(`已加入 ${files.length} 张照片到批改队列`);
-    refreshHubList();
+    try {
+      const prepared = await DocParser.prepareStudentFiles(files, { pdfMode: "per_file" });
+      await Pipeline.addSubmissions(hubExam.id, prepared);
+      toast(`已加入 ${prepared.length} 份答卷到批改队列`);
+      refreshHubList();
+    } catch (err) {
+      toast("导入失败：" + (err.message || err));
+    }
   });
   $("exCamBtn").addEventListener("click", openCamera);
 
@@ -763,6 +978,7 @@
   let revSubs = [];
   let revFilter = "all";
   let revBlobUrls = [];
+  let revPageIdx = 0;
 
   function revokeRevUrls() {
     revBlobUrls.forEach((u) => URL.revokeObjectURL(u));
@@ -771,6 +987,7 @@
 
   async function renderReview(examId, subId) {
     revokeRevUrls();
+    revPageIdx = 0;
     revExam = await Store.getExam(examId);
     if (!revExam) return go("home");
     revSubs = await Store.getSubmissions(examId);
@@ -789,13 +1006,30 @@
       err.textContent = revSub.error || revSub.note;
     } else err.style.display = "none";
 
+    const docBox = $("revTextDoc");
+    if (revSub.studentText) {
+      docBox.style.display = "block";
+      docBox.textContent = `📄 学生电子答卷原文（${revSub.sourceFileName || "文档"}）：\n\n${revSub.studentText}`;
+    } else {
+      docBox.style.display = "none";
+    }
+
     await drawReviewPreview();
     await renderReviewQuestions();
   }
 
   async function drawReviewPreview() {
     const wrap = $("revPreviewWrap");
-    const blob = (await Store.getImage(revSub.warpedId)) || (await Store.getImage(revSub.photoId));
+    const pager = $("revPagePager");
+    const pages = revSub.warpedId ? [revSub.warpedId] : revSub.pageIds && revSub.pageIds.length ? revSub.pageIds : revSub.photoId ? [revSub.photoId] : [];
+    if (!pages.length) {
+      wrap.style.display = "none";
+      return;
+    }
+    revPageIdx = Math.max(0, Math.min(pages.length - 1, revPageIdx));
+    pager.style.display = pages.length > 1 ? "flex" : "none";
+    $("revPageInfo").textContent = `第 ${revPageIdx + 1} / ${pages.length} 页`;
+    const blob = await Store.getImage(pages[revPageIdx]);
     if (!blob) {
       wrap.style.display = "none";
       return;
@@ -1082,7 +1316,22 @@
     go("exam", revExam.id);
   });
 
-  // 放大查看
+  // 多页切换 & 放大查看
+  $("revPagePrev").addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (revPageIdx > 0) {
+      revPageIdx--;
+      drawReviewPreview();
+    }
+  });
+  $("revPageNext").addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pages = revSub?.pageIds || [];
+    if (revPageIdx + 1 < pages.length) {
+      revPageIdx++;
+      drawReviewPreview();
+    }
+  });
   let zoomed = false;
   $("revPreviewWrap").addEventListener("click", () => {
     $("zoomImg").src = $("revCanvas").toDataURL("image/jpeg", 0.92);

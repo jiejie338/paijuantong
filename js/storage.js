@@ -100,8 +100,14 @@
   const deleteSubmission = async (id) => {
     const sub = await getSubmission(id);
     if (sub) {
-      const imgIds = [sub.photoId, sub.warpedId, sub.nameCropId, ...Object.values(sub.crops || {})].filter(Boolean);
-      for (const iid of imgIds) await deleteImage(iid);
+      const imgIds = [
+        sub.photoId,
+        sub.warpedId,
+        sub.nameCropId,
+        ...(sub.pageIds || []),
+        ...Object.values(sub.crops || {}),
+      ].filter(Boolean);
+      for (const iid of new Set(imgIds)) await deleteImage(iid);
     }
     await tx("submissions", "readwrite", (s) => s.delete(id));
   };

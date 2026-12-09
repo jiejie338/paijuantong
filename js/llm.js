@@ -136,6 +136,48 @@
     };
   }
 
+  function normalizeExamBlueprint(res, fallbackTitle = "上传导入试卷") {
+    const rawQs = Array.isArray(res.questions) ? res.questions : [];
+    if (!rawQs.length) throw new Error("未能在上传的文件中识别出题目与答案，请检查文件内容后重试");
+
+    const sections = [];
+    const questionTexts = {};
+    const answers = {};
+    const rubrics = {};
+
+    rawQs.forEach((q, idx) => {
+      const no = idx + 1;
+      const type = VALID_TYPES.has(q.type) ? q.type : "essay";
+      const info = Layout.TYPE_INFO[type];
+      const options = type === "tf" ? 2 : type === "single" || type === "multi" ? Math.max(2, Math.min(5, parseInt(q.options, 10) || 4)) : 0;
+      const score = Number(q.score) > 0 ? Number(q.score) : type === "essay" || type === "calc" ? 10 : 3;
+
+      const last = sections[sections.length - 1];
+      if (last && last.type === type && last.score === score && (last.options || 0) === options) {
+        last.count += 1;
+      } else {
+        sections.push({
+          type,
+          count: 1,
+          score,
+          ...(type === "single" || type === "multi" || type === "tf" ? { options } : { boxHeight: info.defaultBox }),
+        });
+      }
+      if (q.questionText) questionTexts[no] = String(q.questionText).trim();
+      if (q.answer !== undefined && q.answer !== null) answers[no] = String(q.answer).trim();
+      if (q.rubric) rubrics[no] = String(q.rubric).trim();
+    });
+
+    return {
+      title: String(res.title || fallbackTitle).trim(),
+      count: rawQs.length,
+      sections,
+      questionTexts,
+      answers,
+      rubrics,
+    };
+  }
+
   /**
    * 1. 自动扫描空白试卷：识别标题、题型结构、每题题干、参考答案与问答题评分细则
    * @param {string[]} images - 空白试卷照片 dataURL 列表（支持多页）
@@ -170,45 +212,49 @@
     ];
 
     const res = await chat([{ role: "user", content }], { settings, timeoutMs: 180000 });
-    const rawQs = Array.isArray(res.questions) ? res.questions : [];
-    if (!rawQs.length) throw new Error("未能在图片中识别出试卷题目，请拍清晰后重试");
+    return normalizeExamBlueprint(res, "扫描导入试卷");
+  }
 
-    const sections = [];
-    const questionTexts = {};
-    const answers = {};
-    const rubrics = {};
+  /**
+   * 1B. 根据上传的标准答案文件（+ 可选空白试卷文件）直接构建完整评分标准与试卷结构
+   */
+  async function parseAnswerDocument({ answerTexts = [], answerImages = [], blankTexts = [], blankImages = [], titleHint = "", instruction = "", settings }) {
+    const parts = [];
+    let prompt = `老师通过【试卷文件上传通道】上传了标准答案资料（可能同时附带空白试卷）。请你严格以老师提供的标准答案为准，整理出可直接用于自动评分的结构化试卷与评分标准。`;
+    if (titleHint) prompt += `\n参考文件名/标题：${titleHint}`;
+    if (instruction) prompt += `\n老师补充评分要求：${instruction}`;
+    prompt += `
 
-    rawQs.forEach((q, idx) => {
-      const no = idx + 1;
-      const type = VALID_TYPES.has(q.type) ? q.type : "essay";
-      const info = Layout.TYPE_INFO[type];
-      const options = type === "tf" ? 2 : type === "single" || type === "multi" ? Math.max(2, Math.min(5, parseInt(q.options, 10) || 4)) : 0;
-      const score = Number(q.score) > 0 ? Number(q.score) : type === "essay" || type === "calc" ? 10 : 3;
+要求：
+1. 识别试卷标题 title（若未写明，根据文件名或内容概括）。
+2. 按题号顺序列出每一道小题 questions（连续编号 1, 2, 3...）：
+   - type 只能是 single（单选）、multi（多选）、tf（判断）、fill（填空）、calc（计算）、essay（问答/简答/论述/证明）。
+   - options：选择题填选项数（默认 4），判断题填 2，其他填 0。
+   - score：按文件中标注的分值；若未标注给出合理分值（单选3、多选4、判断2、填空3、计算10、问答10）。
+   - questionText：若资料中含原题题干请提取，没有则填 ""。
+   - answer：严格使用老师上传的【标准答案】（单选写大写字母如 A；多选连写如 AC；判断写 T 或 F；填空/计算写标准结果，多个等价答案用 | 分隔；问答题写完整标准答案要点）。严禁擅自篡改老师的标准答案！
+   - rubric：问答题（essay）按标准答案拆出清晰的采分点与各点分值（例如“要点1：xxx（5分）；要点2：xxx（5分）”）；其他题型填 ""。
+3. 只输出一个合法 JSON 对象，不要输出 Markdown 代码块，格式：
+{"title":"试卷名称","questions":[{"no":1,"type":"single","options":4,"score":3,"questionText":"","answer":"A","rubric":""}]}`;
 
-      const last = sections[sections.length - 1];
-      if (last && last.type === type && last.score === score && (last.options || 0) === options) {
-        last.count += 1;
-      } else {
-        sections.push({
-          type,
-          count: 1,
-          score,
-          ...(type === "single" || type === "multi" || type === "tf" ? { options } : { boxHeight: info.defaultBox }),
-        });
-      }
-      if (q.questionText) questionTexts[no] = String(q.questionText).trim();
-      if (q.answer !== undefined && q.answer !== null) answers[no] = String(q.answer).trim();
-      if (q.rubric) rubrics[no] = String(q.rubric).trim();
-    });
+    parts.push({ type: "text", text: prompt });
+    if (blankTexts.length) {
+      parts.push({ type: "text", text: `【空白试卷文本】\n${blankTexts.join("\n\n").slice(0, 20000)}` });
+    }
+    if (blankImages.length) {
+      parts.push({ type: "text", text: `【空白试卷图片（共 ${blankImages.length} 页）】` });
+      blankImages.forEach((url) => parts.push({ type: "image_url", image_url: { url } }));
+    }
+    if (answerTexts.length) {
+      parts.push({ type: "text", text: `【老师上传的标准答案文本（权威依据）】\n${answerTexts.join("\n\n").slice(0, 24000)}` });
+    }
+    if (answerImages.length) {
+      parts.push({ type: "text", text: `【老师上传的标准答案图片（共 ${answerImages.length} 页，权威依据）】` });
+      answerImages.forEach((url) => parts.push({ type: "image_url", image_url: { url } }));
+    }
 
-    return {
-      title: String(res.title || "扫描导入试卷").trim(),
-      count: rawQs.length,
-      sections,
-      questionTexts,
-      answers,
-      rubrics,
-    };
+    const res = await chat([{ role: "user", content: parts }], { settings, timeoutMs: 180000 });
+    return normalizeExamBlueprint(res, titleHint || "文件导入试卷");
   }
 
   /**
@@ -297,9 +343,9 @@
   }
 
   /**
-   * 3. 整页模式：直接拍普通试卷（含手写问答题）交给大模型识别与评分
+   * 3. 整页 / 文件模式：直接拍普通试卷（支持多页图片）或上传电子答卷文本（.docx/.txt），交给大模型识别与评分
    */
-  async function recognizeWholePage(images, questions, settings, customPrompt = "") {
+  async function recognizeWholePage(images, questions, settings, customPrompt = "", studentText = "") {
     const essays = questions.filter((q) => q.type === "essay");
     let essayInfo = "";
     if (essays.length) {
@@ -313,15 +359,18 @@
           .join("\n");
     }
     const extraPrompt = customPrompt ? `\n\n【老师特别阅卷指令（必须遵守）】\n${customPrompt}` : "";
+    const sourceDesc = studentText
+      ? `下面是一名学生的电子答卷内容：\n【学生答卷文本开始】\n${studentText.slice(0, 24000)}\n【学生答卷文本结束】`
+      : `下面是一名学生的作答试卷照片（共 ${images.length} 页）。`;
     const content = [
       {
         type: "text",
-        text: `下面是一名学生的作答试卷照片。试卷结构如下：\n${describeStructure(questions)}${essayInfo}${extraPrompt}
+        text: `${sourceDesc}\n试卷结构如下：\n${describeStructure(questions)}${essayInfo}${extraPrompt}
 
 请识别：
 1. 学生姓名 name、学号 studentId（没有则填 ""）。
-2. 每道题学生手写或勾选的答案：选择题输出大写字母（多选连写）；判断题输出 T 或 F；填空题转写原文；计算题只提取最终结果；不要判断对错，不要纠正，没作答填 ""。
-3. 问答题（essay）必须完整转写学生手写内容到 text，并给出 score（不超过满分，步长 0.5）、reason、以及逐条采分点 breakdown；其他题 score 填 null、breakdown 填 []。
+2. 每道题学生作答/勾选的答案：选择题输出大写字母（多选连写）；判断题输出 T 或 F；填空题转写原文；计算题只提取最终结果；不要判断对错，不要纠正，没作答填 ""。
+3. 问答题（essay）必须完整提取学生作答内容到 text，并给出 score（不超过满分，步长 0.5）、reason、以及逐条采分点 breakdown；其他题 score 填 null、breakdown 填 []。
 4. confidence 为 0~1，表示你对识别准确的把握。
 只输出 JSON：{"name":"","studentId":"","answers":{"1":{"text":"A","confidence":0.95,"score":null,"reason":"","breakdown":[]}}}`,
       },
@@ -418,6 +467,7 @@
     isConfigured,
     chat,
     parseBlankExam,
+    parseAnswerDocument,
     recognizeHandwriting,
     judgeEquivalent,
     extractAnswerKey,

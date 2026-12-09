@@ -28,14 +28,23 @@
         <button class="icon-btn" data-nav="settings" aria-label="设置" title="设置">⚙</button>
       </div>
 
+      <button class="hero-wide" id="homeUploadChannelBtn">
+        <div class="hw-icon">📂</div>
+        <div style="flex: 1; min-width: 0">
+          <div class="hc-title">试卷文件上传通道</div>
+          <div class="hc-sub">上传标准答案 + 批量上传学生答卷（PDF / Word / 图片 / TXT）→ 一键自动评分</div>
+        </div>
+        <span style="font-size: 20px; opacity: 0.9">›</span>
+      </button>
+
       <div class="hero-actions">
-        <button class="hero-card primary" id="homeScanBlankBtn">
+        <button class="hero-card" id="homeScanBlankBtn">
           <span class="hc-title">📷 扫描空卷建卷</span>
-          <span class="hc-sub">拍空白试卷 · 自动拆题与出细则</span>
+          <span class="hc-sub">拍空白试卷 · 自动拆题</span>
         </button>
         <button class="hero-card" id="homeNewExamBtn">
           <span class="hc-title">+ 手动新建试卷</span>
-          <span class="hc-sub">自定义题型 · 打印答题卡</span>
+          <span class="hc-sub">自定义题型 · 印答题卡</span>
         </button>
       </div>
       <div class="card card-pad" style="margin-bottom: 14px; padding: 12px 14px; cursor: pointer" data-nav="settings">
@@ -61,6 +70,88 @@
       <div class="footer-credit">
         数据全部保存在本机浏览器 · 开源 MIT<br />
         基于 LazyOMR (Dilshan-H) 与 NeuroMark (BobH233) 思路构建
+      </div>
+    </section>
+
+    <!-- ================= 试卷文件上传通道 ================= -->
+    <section class="screen" id="screen-upload">
+      <div class="topbar">
+        <button class="icon-btn" data-nav="home" aria-label="返回">←</button>
+        <h1 class="topbar-title">试卷文件上传通道</h1>
+      </div>
+
+      <div class="card card-pad">
+        <div class="row" style="margin-bottom: 10px">
+          <div style="font-size: 15px; font-weight: 700">1. 上传标准答案文件</div>
+          <div class="spacer"></div>
+          <span class="badge badge-info">必填</span>
+        </div>
+
+        <div class="dropzone" id="upAnsZone">
+          <div class="dropzone-title">点击选择 或 拖入标准答案文件</div>
+          <div class="dropzone-sub">支持 PDF / Word (.docx) / 图片 / TXT，可多选</div>
+        </div>
+        <input type="file" id="upAnsFile" accept=".pdf,.docx,.txt,.md,.csv,image/*" multiple hidden />
+        <div class="file-chip-list" id="upAnsList"></div>
+
+        <div class="form-row" style="margin-top: 10px">
+          <label class="field-label" for="upAnsText">或直接粘贴标准答案文字（与上传文件可任选其一或配合使用）</label>
+          <textarea class="field" id="upAnsText" placeholder="例如：&#10;1. A（3分）&#10;2. B（3分）&#10;3. 光合作用将光能转化为化学能并释放氧气（10分，答出两点各5分）"></textarea>
+        </div>
+
+        <div class="form-row" style="margin-top: 10px">
+          <div class="row" style="margin-bottom: 6px">
+            <label class="field-label" style="margin: 0">附带空白试卷文件（可选，自动补全原题题干与分值）</label>
+            <div class="spacer"></div>
+            <button type="button" class="btn btn-secondary btn-xs" id="upBlankBtn">+ 选择空卷文件</button>
+          </div>
+          <input type="file" id="upBlankFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
+          <div class="file-chip-list" id="upBlankList"></div>
+        </div>
+
+        <button type="button" class="btn btn-secondary btn-block btn-sm" id="upParseAnsBtn" style="margin-top: 10px">
+          ⚡ 预览解析结果（核对标准答案与分值）
+        </button>
+        <div class="hint" id="upAnsStatus">上传答案后可直接点底部“开始评分”，也可先点上方按钮预览每题标准答案。</div>
+        <div class="parsed-preview" id="upParsedPreview" style="display: none"></div>
+      </div>
+
+      <div class="card card-pad">
+        <div class="row" style="margin-bottom: 10px">
+          <div style="font-size: 15px; font-weight: 700">2. 批量上传学生答卷文件</div>
+          <div class="spacer"></div>
+          <span class="badge badge-ok" id="upStuCountBadge">0 份</span>
+        </div>
+
+        <div class="dropzone" id="upStuZone">
+          <div class="dropzone-title">点击批量选择 或 拖入学生答卷</div>
+          <div class="dropzone-sub">支持多张答卷照片 / 学生 PDF / Word (.docx) / TXT</div>
+        </div>
+        <input type="file" id="upStuFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
+
+        <div class="form-row" style="margin-top: 10px">
+          <label class="field-label" for="upPdfMode">遇到多页 PDF 答卷时的处理方式</label>
+          <select class="field" id="upPdfMode">
+            <option value="per_file">每个 PDF 文件算 1 位学生（多页合并批改）</option>
+            <option value="per_page">扫描仪整本 PDF 按每页拆成 1 位学生</option>
+          </select>
+        </div>
+        <div class="file-chip-list" id="upStuList"></div>
+      </div>
+
+      <div class="card card-pad">
+        <div class="form-row">
+          <label class="field-label" for="upExamTitle">试卷名称（留空则自动从答案提取）</label>
+          <input type="text" id="upExamTitle" placeholder="例如：高一生物期中测验" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="upPrompt">评分指令（可选）</label>
+          <textarea class="field" id="upPrompt" placeholder="例如：问答题意思相近即给分，错别字不扣分；计算题只看最终结果"></textarea>
+        </div>
+      </div>
+
+      <div class="sticky-bar">
+        <button type="button" class="btn btn-primary btn-block" id="upStartBtn">🚀 根据上传答案开始自动评分</button>
       </div>
     </section>
 
@@ -225,14 +316,14 @@
 
       <div class="action-grid">
         <button class="btn btn-primary btn-sm" id="exCamBtn">📷 批量连拍</button>
-        <button class="btn btn-primary btn-sm" id="exUploadBtn">🖼 相册批量选图</button>
+        <button class="btn btn-primary btn-sm" id="exUploadBtn">📂 上传试卷文件</button>
         <button class="btn btn-secondary btn-sm" id="exSheetBtn">🖨 打印答题卡</button>
         <button class="btn btn-secondary btn-sm" id="exAnsBtn">✓ 标准答案与细则</button>
         <button class="btn btn-secondary btn-sm" id="exCmdBtn">💬 AI 阅卷指令</button>
         <button class="btn btn-secondary btn-sm" id="exStatsBtn">📊 错题统计</button>
         <button class="btn btn-secondary btn-sm" id="exExportBtn" style="grid-column: span 2">⬇ 导出 Excel 成绩单</button>
       </div>
-      <input type="file" id="exFileInput" accept="image/*" multiple hidden />
+      <input type="file" id="exFileInput" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
 
       <div class="filter-bar" id="exFilters">
         <button class="filter-chip active" data-filter="all">全部</button>
@@ -276,7 +367,14 @@
         </div>
       </div>
 
+      <div class="text-doc-box" id="revTextDoc" style="display: none"></div>
+
       <div class="sheet-preview-wrap" id="revPreviewWrap" style="display: none">
+        <div class="page-pager" id="revPagePager" style="display: none">
+          <button type="button" class="btn btn-secondary btn-xs" id="revPagePrev">上一页</button>
+          <span id="revPageInfo">第 1 / 1 页</span>
+          <button type="button" class="btn btn-secondary btn-xs" id="revPageNext">下一页</button>
+        </div>
         <canvas id="revCanvas"></canvas>
         <span class="zoom-tip">点击放大查看</span>
       </div>
@@ -479,6 +577,7 @@
     <script src="js/storage.js"></script>
     <script src="js/grader.js"></script>
     <script src="js/omr.js"></script>
+    <script src="js/docparser.js"></script>
     <script src="js/llm.js"></script>
     <script src="js/pipeline.js"></script>
     <script src="js/export.js"></script>

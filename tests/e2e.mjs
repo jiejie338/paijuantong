@@ -14,9 +14,72 @@
 import http from "http";
 import fs from "fs";
 import path from "path";
+import zlib from "zlib";
 import { spawn } from "child_process";
 import assert from "assert/strict";
 import { chromium } from "playwright-core";
+
+/** 构造最小合法 .docx（ZIP + deflate-raw + word/document.xml）供真实解析测试 */
+function buildDocx(paragraphs) {
+  const xml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+    paragraphs.map((p) => `<w:p><w:r><w:t>${p.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</w:t></w:r></w:p>`).join("") +
+    `</w:body></w:document>`;
+  const raw = Buffer.from(xml, "utf-8");
+  const comp = zlib.deflateRawSync(raw);
+  const name = Buffer.from("word/document.xml", "utf-8");
+
+  const lh = Buffer.alloc(30);
+  lh.writeUInt32LE(0x04034b50, 0);
+  lh.writeUInt16LE(20, 4);
+  lh.writeUInt16LE(8, 8); // deflate
+  lh.writeUInt32LE(comp.length, 18);
+  lh.writeUInt32LE(raw.length, 22);
+  lh.writeUInt16LE(name.length, 26);
+
+  const cdOffset = lh.length + name.length + comp.length;
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0);
+  cd.writeUInt16LE(20, 4);
+  cd.writeUInt16LE(20, 6);
+  cd.writeUInt16LE(8, 10);
+  cd.writeUInt32LE(comp.length, 20);
+  cd.writeUInt32LE(raw.length, 24);
+  cd.writeUInt16LE(name.length, 28);
+  cd.writeUInt32LE(0, 42);
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length + name.length, 12);
+  eocd.writeUInt32LE(cdOffset, 16);
+
+  return Buffer.concat([lh, name, comp, cd, name, eocd]);
+}
+
+/** 构造最小合法 2 页 PDF 供 pdf.js 真实渲染测试 */
+function buildTwoPagePdf() {
+  const objs = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 5 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents 5 0 R >>\nendobj\n",
+    "5 0 obj\n<< /Length 22 >>\nstream\n0 0 0 rg 20 20 50 50 re f\nendstream\nendobj\n",
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offs = [0];
+  for (const o of objs) {
+    offs.push(Buffer.byteLength(pdf, "utf-8"));
+    pdf += o;
+  }
+  const xrefPos = Buffer.byteLength(pdf, "utf-8");
+  pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i < offs.length; i++) pdf += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+  pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  return Buffer.from(pdf, "utf-8");
+}
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Z]:)/, "$1")), "..");
 const APP_PORT = 18080;
@@ -36,7 +99,69 @@ const mockLlm = http.createServer(async (req, res) => {
     : String(userMsg.content);
 
   let reply = "正常";
-  if (textParts.includes("空白试卷")) {
+  if (textParts.includes("试卷文件上传通道")) {
+    // 确认前端真的把 .docx 里的文字解析出来了
+    assert.ok(textParts.includes("牛顿第一定律"), "未能从 .docx 中解析出标准答案正文");
+    reply = JSON.stringify({
+      title: "高一物理文件上传测验",
+      questions: [
+        { no: 1, type: "single", options: 4, score: 5, questionText: "惯性的大小只与什么有关？", answer: "C", rubric: "" },
+        { no: 2, type: "fill", options: 0, score: 5, questionText: "国际单位制中力的单位是？", answer: "牛顿|N", rubric: "" },
+        {
+          no: 3,
+          type: "essay",
+          options: 0,
+          score: 10,
+          questionText: "简述牛顿第一定律的内容。",
+          answer: "一切物体在没有受到外力作用时，总保持匀速直线运动状态或静止状态。",
+          rubric: "要点1：不受外力条件（5分）；要点2：保持静止或匀速直线运动（5分）",
+        },
+      ],
+    });
+  } else if (textParts.includes("【学生答卷文本开始】")) {
+    // 电子 Word 答卷评分
+    assert.ok(textParts.includes("赵六"), "未能从学生 .docx 解析出内容");
+    reply = JSON.stringify({
+      name: "赵六",
+      studentId: "0301",
+      answers: {
+        1: { text: "C", confidence: 0.99, score: null, reason: "", breakdown: [] },
+        2: { text: "N", confidence: 0.99, score: null, reason: "", breakdown: [] },
+        3: {
+          text: "物体不受外力时保持静止或匀速直线运动",
+          confidence: 0.99,
+          score: 10,
+          reason: "两个要点均完整准确",
+          breakdown: [
+            { criterion: "不受外力条件", hit: true, score: 5, max: 5, evidence: "写出不受外力时" },
+            { criterion: "保持静止或匀速直线运动", hit: true, score: 5, max: 5, evidence: "写出保持静止或匀速直线运动" },
+          ],
+        },
+      },
+    });
+  } else if (textParts.includes("共 2 页")) {
+    // 多页 PDF 答卷评分
+    const imgCount = Array.isArray(userMsg.content) ? userMsg.content.filter((c) => c.type === "image_url").length : 0;
+    assert.equal(imgCount, 2, `2 页 PDF 应传入 2 张图片，实际 ${imgCount}`);
+    reply = JSON.stringify({
+      name: "陈七",
+      studentId: "0302",
+      answers: {
+        1: { text: "C", confidence: 0.95, score: null, reason: "", breakdown: [] },
+        2: { text: "千克", confidence: 0.92, score: null, reason: "", breakdown: [] },
+        3: {
+          text: "物体不受力就会一直匀速运动",
+          confidence: 0.9,
+          score: 8,
+          reason: "漏写静止状态，扣2分",
+          breakdown: [
+            { criterion: "不受外力条件", hit: true, score: 5, max: 5, evidence: "写出不受力" },
+            { criterion: "保持静止或匀速直线运动", hit: false, score: 3, max: 5, evidence: "未提静止状态" },
+          ],
+        },
+      },
+    });
+  } else if (textParts.includes("空白试卷")) {
     // 模拟自动扫描空卷
     reply = JSON.stringify({
       title: "高一生物问答题测验",
@@ -485,9 +610,67 @@ try {
   await page.click("#cmdCloseBtn");
   console.log("✓ AI 阅卷指令对话框执行与实时刷新通过（总分更新为 18/20）");
 
+  // ---------- 15. 新功能验证：试卷文件上传通道（.docx 标准答案 + .docx & 2页 .pdf 学生答卷） ----------
+  const ansDocxPath = path.join(tmpDir, "高一物理标准答案.docx");
+  const stuDocxPath = path.join(tmpDir, "赵六-答卷.docx");
+  const stuPdfPath = path.join(tmpDir, "陈七-两页答卷.pdf");
+  fs.writeFileSync(
+    ansDocxPath,
+    buildDocx(["高一物理随堂测验标准答案", "1. C（5分）", "2. 牛顿|N（5分）", "3. 牛顿第一定律：不受外力时保持静止或匀速直线运动（10分）"]),
+  );
+  fs.writeFileSync(
+    stuDocxPath,
+    buildDocx(["姓名：赵六 学号：0301", "1. C", "2. N", "3. 物体不受外力时保持静止或匀速直线运动"]),
+  );
+  fs.writeFileSync(stuPdfPath, buildTwoPagePdf());
+
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#home`);
+  await page.waitForSelector("#screen-home.active");
+  await page.click("#homeUploadChannelBtn");
+  await page.waitForSelector("#screen-upload.active");
+
+  // 上传 .docx 标准答案并预览解析
+  await page.setInputFiles("#upAnsFile", ansDocxPath);
+  await page.click("#upParseAnsBtn");
+  await page.waitForFunction(() => document.querySelector("#upAnsStatus").textContent.includes("已解析出 3 道题"), { timeout: 15000 });
+  assert.ok((await page.locator("#upParsedPreview").textContent()).includes("牛顿第一定律"), "解析预览应包含标准答案内容");
+
+  // 批量上传 .docx 与 2页 .pdf 学生答卷并启动自动评分
+  await page.setInputFiles("#upStuFile", [stuDocxPath, stuPdfPath]);
+  await page.click("#upStartBtn");
+  await page.waitForSelector("#screen-exam.active", { timeout: 20000 });
+  const uploadExamId = await page.evaluate(() => location.hash.split(":")[1]);
+
+  let upSubs = [];
+  const d3 = Date.now() + 30000;
+  while (Date.now() < d3) {
+    upSubs = await page.evaluate((id) => Store.getSubmissions(id), uploadExamId);
+    if (upSubs.length === 2 && upSubs.every((s) => s.status === "review" || s.status === "done" || s.status === "error")) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal(upSubs.length, 2);
+  const zhao = upSubs.find((s) => s.name === "赵六");
+  const chen = upSubs.find((s) => s.name === "陈七");
+  assert.ok(zhao && chen, `答卷结果异常: ${JSON.stringify(upSubs.map((s) => ({ name: s.name, status: s.status, err: s.error })))}`);
+  assert.equal(zhao.total, 20, `赵六应得满分 20，实际 ${zhao.total}`);
+  assert.equal(chen.total, 13, `陈七应得 5+0+8=13，实际 ${chen.total}`);
+  assert.equal(chen.pageIds.length, 2, "2 页 PDF 应渲染保存 2 页图片");
+
+  // 验证复核页展示电子文档原文与多页 PDF 翻页器
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#review:${uploadExamId}/${zhao.id}`);
+  await page.waitForSelector("#screen-review.active");
+  assert.equal(await page.locator("#revTextDoc").isVisible(), true, "Word 答卷复核页应展示电子原文");
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#review:${uploadExamId}/${chen.id}`);
+  await page.waitForSelector("#screen-review.active");
+  assert.equal(await page.locator("#revPagePager").isVisible(), true, "多页 PDF 复核页应展示翻页器");
+  assert.equal(await page.locator("#revPageInfo").textContent(), "第 1 / 2 页");
+  await page.click("#revPageNext");
+  await page.waitForFunction(() => document.querySelector("#revPageInfo").textContent === "第 2 / 2 页");
+  console.log("✓ 试卷文件上传通道（.docx 标准答案 + .docx/多页 .pdf 批量自动评分 + 复核预览）全部通过！");
+
   assert.equal(consoleErrors.length, 0, "存在控制台报错：" + consoleErrors.join("; "));
   assert.equal(pageErrors.length, 0, "存在页面异常：" + pageErrors.join("; "));
-  console.log(`\n🎉 全部 14 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
+  console.log(`\n🎉 全部 16 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
 } finally {
   fs.rmSync(path.join(ROOT, "tests", "tmp"), { recursive: true, force: true });
   await browser.close();

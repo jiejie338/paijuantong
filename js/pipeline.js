@@ -51,11 +51,37 @@
 
   /** 新增一批照片（拍照或相册导入） */
   async function addPhotos(examId, blobs) {
+    return addSubmissions(
+      examId,
+      blobs.map((b) => ({ fileName: b.name ? b.name.replace(/\.[^.]+$/, "") : "", blobs: [b] })),
+    );
+  }
+
+  /**
+   * 新增一批通用答卷（支持多页图片/PDF 渲染页，也支持 .docx / .txt 电子答卷）
+   * @param {string} examId
+   * @param {Array<{fileName?:string, blobs?:Blob[], text?:string}>} items
+   */
+  async function addSubmissions(examId, items) {
     const subs = [];
-    for (const blob of blobs) {
-      const small = await shrinkBlob(blob, 2600, 0.88);
-      const photoId = await Store.putImage(small);
-      const sub = await Store.saveSubmission({ examId, photoId, status: "queued", results: {}, crops: {} });
+    for (const item of items) {
+      const pageIds = [];
+      if (item.blobs && item.blobs.length) {
+        for (const blob of item.blobs) {
+          const small = await shrinkBlob(blob, 2600, 0.88);
+          pageIds.push(await Store.putImage(small));
+        }
+      }
+      const sub = await Store.saveSubmission({
+        examId,
+        photoId: pageIds[0] || null,
+        pageIds,
+        studentText: item.text || "",
+        sourceFileName: item.fileName || "",
+        status: "queued",
+        results: {},
+        crops: {},
+      });
       subs.push(sub);
       localQueue.push(sub.id);
       emit(sub);
@@ -109,7 +135,7 @@
     const subs = await Store.getSubmissions(examId);
     let count = 0;
     for (const sub of subs) {
-      if (sub.status === "error" && !sub.photoId) continue;
+      if (sub.status === "error" && !sub.photoId && !sub.studentText) continue;
       await retryLlm(sub.id);
       count++;
     }
@@ -154,12 +180,12 @@
     const settings = Store.getSettings();
     const questions = Layout.expandQuestions(exam);
 
-    if (exam.mode === "free") {
-      // 整页模式：全部交给大模型
+    if (exam.mode === "free" || sub.studentText || (sub.pageIds && sub.pageIds.length > 1)) {
+      // 整页 / 文件模式：全部交给大模型
       sub.results = {};
       questions.forEach((q) => (sub.results[q.no] = { answer: "", status: "pending", source: "llm" }));
       sub.status = LLM.isConfigured(settings) ? "llm" : "review";
-      if (sub.status === "review") sub.error = "整页模式需要先在设置里配置大模型";
+      if (sub.status === "review") sub.error = "文件/整页模式需要先在设置里配置大模型";
       regrade(exam, sub);
       await Store.saveSubmission(sub);
       emit(sub);
@@ -246,8 +272,11 @@
     const settings = Store.getSettings();
     const questions = Layout.expandQuestions(exam);
     try {
-      if (exam.mode === "free") await runFreePage(exam, sub, questions, settings);
-      else await runHandwriting(exam, sub, questions, settings);
+      if (exam.mode === "free" || sub.studentText || (sub.pageIds && sub.pageIds.length > 1)) {
+        await runFreePage(exam, sub, questions, settings);
+      } else {
+        await runHandwriting(exam, sub, questions, settings);
+      }
       sub.error = "";
     } catch (e) {
       sub.error = "大模型识别失败：" + (e.message || e);
@@ -332,9 +361,15 @@
   }
 
   async function runFreePage(exam, sub, questions, settings) {
-    const photo = await Store.getImage(sub.photoId);
-    const url = await blobToDataUrl(await shrinkBlob(photo, 2000, 0.85));
-    const rec = await LLM.recognizeWholePage([url], questions, settings, exam.customPrompt || "");
+    const urls = [];
+    if (!sub.studentText) {
+      const ids = sub.pageIds && sub.pageIds.length ? sub.pageIds : sub.photoId ? [sub.photoId] : [];
+      for (const pid of ids) {
+        const photo = await Store.getImage(pid);
+        if (photo) urls.push(await blobToDataUrl(await shrinkBlob(photo, 2000, 0.85)));
+      }
+    }
+    const rec = await LLM.recognizeWholePage(urls, questions, settings, exam.customPrompt || "", sub.studentText || "");
     if (rec.studentId) sub.studentId = rec.studentId;
     const roster = parseRoster(exam.roster);
     if (sub.studentId && roster[sub.studentId]) {
@@ -343,6 +378,9 @@
     } else if (rec.name) {
       sub.name = rec.name;
       sub.nameSource = "llm";
+    } else if (!sub.name && sub.sourceFileName) {
+      sub.name = sub.sourceFileName;
+      sub.nameSource = "file";
     }
     questions.forEach((q) => {
       const r = rec.answers[q.no];
@@ -432,5 +470,5 @@
     return subs.length;
   }
 
-  window.Pipeline = { addPhotos, resume, retry, retryLlm, retryAllLlm, regrade, regradeAll, queueStats, parseRoster, blobToDataUrl };
+  window.Pipeline = { addPhotos, addSubmissions, resume, retry, retryLlm, retryAllLlm, regrade, regradeAll, queueStats, parseRoster, blobToDataUrl };
 })();

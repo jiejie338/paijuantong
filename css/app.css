@@ -903,3 +903,123 @@ html[data-theme="dark"] .badge-warn {
 .fab-cmd.show {
   display: inline-flex;
 }
+
+/* ---- 试卷文件上传通道 ---- */
+.hero-wide {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  color: var(--accent-contrast);
+  border: none;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-shadow: var(--shadow-card);
+}
+.hero-wide .hw-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.2);
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  flex-shrink: 0;
+}
+.hero-wide .hc-title {
+  font-size: 17px;
+  font-weight: 800;
+}
+.hero-wide .hc-sub {
+  font-size: 12px;
+  opacity: 0.92;
+  margin-top: 3px;
+}
+.dropzone {
+  border: 2px dashed var(--separator-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  padding: 18px 14px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.dropzone.dragover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.dropzone-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.dropzone-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 4px;
+}
+.file-chip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+.file-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  font-size: 13px;
+}
+.file-chip-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.parsed-preview {
+  margin-top: 10px;
+  border-top: 1px solid var(--separator);
+  padding-top: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.parsed-q {
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--separator);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.parsed-q:last-child {
+  border-bottom: none;
+}
+.text-doc-box {
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  max-height: 220px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 12px;
+  border: 1px solid var(--separator);
+}
+.page-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 12px;
+}
