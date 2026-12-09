@@ -662,9 +662,9 @@ try {
   await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#review:${uploadExamId}/${chen.id}`);
   await page.waitForSelector("#screen-review.active");
   assert.equal(await page.locator("#revPagePager").isVisible(), true, "多页 PDF 复核页应展示翻页器");
-  assert.equal(await page.locator("#revPageInfo").textContent(), "第 1 / 2 页");
+  assert.equal(await page.locator("#revPageInfo").textContent(), "正面 (第 1 / 2 页)");
   await page.click("#revPageNext");
-  await page.waitForFunction(() => document.querySelector("#revPageInfo").textContent === "第 2 / 2 页");
+  await page.waitForFunction(() => document.querySelector("#revPageInfo").textContent === "反面 (第 2 / 2 页)");
   console.log("✓ 试卷文件上传通道（.docx 标准答案 + .docx/多页 .pdf 批量自动评分 + 复核预览）全部通过！");
 
   // ---------- 17. 新功能验证：答卷批量删除 + 首页试卷批量删除 ----------
@@ -687,9 +687,48 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("#homeExamList .exam-item").length === 1);
   console.log("✓ 批量删除答卷与批量删除试卷全部通过！");
 
+  // ---------- 18. 新功能验证：正反双面试卷自动合并批改（4 张图 → 2 位双面学生） + 补传反面 ----------
+  const front1 = path.join(tmpDir, "同学甲_正面.png");
+  const back1 = path.join(tmpDir, "同学甲_反面.png");
+  const front2 = path.join(tmpDir, "同学乙_正面.png");
+  const back2 = path.join(tmpDir, "同学乙_反面.png");
+  for (const fp of [front1, back1, front2, back2]) fs.copyFileSync(keyImgPath, fp);
+
+  await page.setInputFiles("#upAnsFile", ansDocxPath);
+  await page.click('#upSideSeg button[data-pps="2"]');
+  await page.setInputFiles("#upStuFile", [front1, back1, front2, back2]);
+  assert.equal(await page.locator("#upStuCountBadge").textContent(), "2 份", "4 张图按正反双面应合并为 2 份答卷");
+  await page.click("#upStartBtn");
+  await page.waitForSelector("#screen-exam.active", { timeout: 20000 });
+  const duplexExamId = await page.evaluate(() => location.hash.split(":")[1]);
+  let duplexSubs = [];
+  const d4 = Date.now() + 20000;
+  while (Date.now() < d4) {
+    duplexSubs = await page.evaluate((id) => Store.getSubmissions(id), duplexExamId);
+    if (duplexSubs.length === 2 && duplexSubs.every((s) => s.status === "review" || s.status === "done")) break;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  assert.equal(duplexSubs.length, 2, "正反双面 4 张图应生成 2 位学生");
+  assert.equal(duplexSubs[0].pageIds.length, 2, "每位双面学生应包含正反 2 页");
+  assert.equal(duplexSubs[1].pageIds.length, 2);
+
+  // 验证复核页可补传续页
+  await page.goto(`http://127.0.0.1:${APP_PORT}/index.html#review:${duplexExamId}/${duplexSubs[0].id}`);
+  await page.waitForSelector("#screen-review.active");
+  await page.setInputFiles("#revAddPageFile", back1);
+  await page.waitForFunction(
+    async (sid) => {
+      const s = await Store.getSubmission(sid);
+      return s && s.pageIds && s.pageIds.length === 3;
+    },
+    duplexSubs[0].id,
+    { timeout: 10000 },
+  );
+  console.log("✓ 正反双面试卷自动合并批改（4图→2人）与补传续页通过！");
+
   assert.equal(consoleErrors.length, 0, "存在控制台报错：" + consoleErrors.join("; "));
   assert.equal(pageErrors.length, 0, "存在页面异常：" + pageErrors.join("; "));
-  console.log(`\n🎉 全部 17 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
+  console.log(`\n🎉 全部 18 项端到端测试通过！（大模型代理共处理 ${llmCalls} 次请求，零报错）`);
 } finally {
   fs.rmSync(path.join(ROOT, "tests", "tmp"), { recursive: true, force: true });
   await browser.close();

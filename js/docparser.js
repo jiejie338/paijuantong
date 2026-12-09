@@ -210,33 +210,63 @@
     return { texts, images };
   }
 
+  function cleanFileStudentName(name) {
+    return String(name || "")
+      .replace(/\.[^.]+$/, "")
+      .replace(/[-_\s]*(正面|反面|背面|首页|次页|第?\d+页|p\d+|page\d+|\(\d+\)|_\d+)$/i, "")
+      .trim();
+  }
+
   /**
    * 解析一批学生答卷文件，转换为标准化待批改条目列表：
    *   [{ fileName, blobs?: Blob[], text?: string }]
+   * 支持单面(pagesPerStudent=1)、正反双面(2)、两张正反(4)、全部合并为1份(0)。
    * @param {File[]} files
-   * @param {{ pdfMode?: 'per_file'|'per_page' }} opts
+   * @param {{ pdfMode?: 'per_file'|'per_page', pagesPerStudent?: number }} opts
    */
-  async function prepareStudentFiles(files, { pdfMode = "per_file" } = {}) {
+  async function prepareStudentFiles(files, { pdfMode = "per_file", pagesPerStudent = 1 } = {}) {
+    const pps = Math.max(0, parseInt(pagesPerStudent, 10) || 0);
     const items = [];
+    const imgBuf = [];
+
+    const flushImages = () => {
+      if (!imgBuf.length) return;
+      if (pps === 0) {
+        items.push({ fileName: cleanFileStudentName(imgBuf[0].name), blobs: imgBuf.map((f) => f) });
+      } else {
+        for (let i = 0; i < imgBuf.length; i += pps) {
+          const group = imgBuf.slice(i, i + pps);
+          items.push({ fileName: cleanFileStudentName(group[0].name), blobs: group });
+        }
+      }
+      imgBuf.length = 0;
+    };
+
     for (const file of files) {
       const k = kindOf(file);
       const baseName = file.name.replace(/\.[^.]+$/, "");
       if (k === "image") {
-        items.push({ fileName: baseName, blobs: [file] });
+        imgBuf.push(file);
       } else if (k === "pdf") {
-        const r = await parsePdf(file, { renderImages: true, maxPages: 60 });
+        flushImages();
+        const r = await parsePdf(file, { renderImages: true, maxPages: 80 });
         if (pdfMode === "per_page") {
-          r.pageBlobs.forEach((b, idx) => {
-            items.push({ fileName: `${baseName}-第${idx + 1}页`, blobs: [b] });
-          });
+          const step = pps >= 2 ? pps : 1;
+          for (let i = 0; i < r.pageBlobs.length; i += step) {
+            const slice = r.pageBlobs.slice(i, i + step);
+            const idx = Math.floor(i / step) + 1;
+            items.push({ fileName: `${baseName}-第${idx}份`, blobs: slice });
+          }
         } else {
           items.push({ fileName: baseName, blobs: r.pageBlobs });
         }
       } else if (k === "docx") {
+        flushImages();
         const t = (await parseDocx(file)).trim();
         if (!t) throw new Error(`答卷「${file.name}」没有可读取的文字内容`);
         items.push({ fileName: baseName, text: t });
       } else if (k === "text") {
+        flushImages();
         const t = (await readTextFile(file)).trim();
         if (!t) throw new Error(`答卷「${file.name}」为空`);
         items.push({ fileName: baseName, text: t });
@@ -244,6 +274,7 @@
         throw new Error(`不支持的答卷文件格式：${file.name}`);
       }
     }
+    flushImages();
     return items;
   }
 

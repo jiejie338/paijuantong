@@ -401,9 +401,15 @@
           .join("\n");
     }
     const extraPrompt = customPrompt ? `\n\n【老师特别阅卷指令（必须遵守）】\n${customPrompt}` : "";
+    const pageNote =
+      images.length === 2
+        ? "（共 2 页：第 1 张为试卷正面，第 2 张为试卷背面/反面，均为同一名学生的完整答卷，请通读正反两面汇总全部题目答案，切勿遗漏背面题目）"
+        : images.length > 2
+          ? `（共 ${images.length} 页，按顺序均为同一名学生的完整正反面答卷，请通读全部页面汇总每道题答案，切勿遗漏任何一页）`
+          : "";
     const sourceDesc = studentText
       ? `下面是一名学生的电子答卷内容：\n【学生答卷文本开始】\n${studentText.slice(0, 24000)}\n【学生答卷文本结束】`
-      : `下面是一名学生的作答试卷照片（共 ${images.length} 页）。`;
+      : `下面是一名学生的作答试卷照片${pageNote}。`;
     const content = [
       {
         type: "text",

@@ -215,6 +215,7 @@
   let upBlankFiles = [];
   let upStuFiles = [];
   let upParsedBlueprint = null;
+  let upPagesPerStudent = 1;
   let upBusy = false;
 
   function resetUploadChannel() {
@@ -231,6 +232,14 @@
     $("upPasteWrap").style.display = "none";
     renderUploadLists();
   }
+
+  $("upSideSeg").addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-pps]");
+    if (!btn) return;
+    upPagesPerStudent = Number(btn.dataset.pps);
+    document.querySelectorAll("#upSideSeg button").forEach((b) => b.classList.toggle("active", b === btn));
+    renderUploadLists();
+  });
 
   $("upTogglePasteBtn").addEventListener("click", () => {
     const w = $("upPasteWrap");
@@ -287,10 +296,29 @@
         ? `✓ 已放 ${upBlankFiles.length} 个空白卷（AI 将自动出答案）`
         : "📄 点击选择 或 拖入标准答案";
     $("upStuZone").classList.toggle("has-files", upStuFiles.length > 0);
-    $("upStuZoneTitle").textContent = upStuFiles.length
-      ? `✓ 已选 ${upStuFiles.length} 个学生试卷文件（点此继续添加）`
-      : "📚 点击批量选择 或 拖入学生试卷";
-    $("upStuCountBadge").textContent = `${upStuFiles.length} 份`;
+    const imgCount = upStuFiles.filter((f) => DocParser.kindOf(f) === "image").length;
+    const otherCount = upStuFiles.length - imgCount;
+    let estSubs = otherCount;
+    if (imgCount > 0) {
+      estSubs += upPagesPerStudent === 0 ? 1 : Math.ceil(imgCount / upPagesPerStudent);
+    }
+    const subHintMap = {
+      1: "单面模式：每 1 张图算 1 位学生（支持照片 / PDF / Word / TXT）",
+      2: "正反双面：请按「正面、反面」顺序选图，每 2 张自动合并为 1 位学生",
+      4: "两张正反：按顺序每 4 张图自动合并为 1 位学生",
+      0: "合并模式：所有选中的图片自动合并为同一位学生的多页答卷",
+    };
+    $("upStuZoneSub").textContent = subHintMap[upPagesPerStudent] || subHintMap[1];
+    if (upStuFiles.length) {
+      const oddWarn = upPagesPerStudent >= 2 && imgCount > 0 && imgCount % upPagesPerStudent !== 0 ? `（最后1位缺${upPagesPerStudent - (imgCount % upPagesPerStudent)}页，仍可批改或补传）` : "";
+      $("upStuZoneTitle").textContent =
+        upPagesPerStudent !== 1 && imgCount > 0
+          ? `✓ 已选 ${upStuFiles.length} 个文件 → 合并为 ${estSubs} 份答卷${oddWarn}`
+          : `✓ 已选 ${upStuFiles.length} 份学生试卷（点此继续添加）`;
+    } else {
+      $("upStuZoneTitle").textContent = "📚 点击批量选择 或 拖入学生试卷";
+    }
+    $("upStuCountBadge").textContent = `${estSubs} 份`;
   }
 
   function bindDropZone(zoneId, inputId, onFiles) {
@@ -416,6 +444,7 @@
         title: $("upExamTitle").value.trim() || bp.title,
         date: new Date().toISOString().slice(0, 10),
         mode: "free",
+        pagesPerStudent: upPagesPerStudent,
         idDigits: 0,
         sections: bp.sections,
         options: { multiRule: "partial", partialRatio: 0.5, semanticFill: false },
@@ -427,7 +456,10 @@
       });
 
       btn.textContent = `2/2 正在解析 ${upStuFiles.length} 个学生答卷文件…`;
-      const prepared = await DocParser.prepareStudentFiles(upStuFiles, { pdfMode: $("upPdfMode").value });
+      const prepared = await DocParser.prepareStudentFiles(upStuFiles, {
+        pdfMode: $("upPdfMode").value,
+        pagesPerStudent: upPagesPerStudent,
+      });
       await Pipeline.addSubmissions(exam.id, prepared);
       resetUploadChannel();
       toast(`已开始批改 ${prepared.length} 份答卷`);
@@ -810,6 +842,13 @@
   let hubVisibleSubIds = [];
   let hubErrorSubIds = [];
 
+  function updateHubSideUi() {
+    const pps = hubExam?.pagesPerStudent ?? 1;
+    const labels = { 1: "单面（每张=1人）", 2: "正反双面（每2张=1人）", 4: "4页/人（每4张=1人）", 0: "全部合并为1人" };
+    $("exSideHint").textContent = "传图/连拍按：" + (labels[pps] || labels[1]);
+    $("exSideToggle").textContent = pps === 2 ? "切回单面" : "切换正反双面";
+  }
+
   async function renderExamHub(examId) {
     hubBatchMode = false;
     hubSelected.clear();
@@ -817,9 +856,18 @@
     if (!hubExam) return go("home");
     $("exTitle").textContent = hubExam.title;
     $("exSheetBtn").style.display = hubExam.mode === "sheet" ? "" : "none";
+    updateHubSideUi();
     await Pipeline.resume(examId);
     await refreshHubList();
   }
+
+  $("exSideToggle").addEventListener("click", async () => {
+    if (!hubExam) return;
+    hubExam.pagesPerStudent = (hubExam.pagesPerStudent ?? 1) === 2 ? 1 : 2;
+    await Store.saveExam(hubExam);
+    updateHubSideUi();
+    toast(hubExam.pagesPerStudent === 2 ? "已切换为正反双面（每 2 张合并为 1 位学生）" : "已切换为单面（每张算 1 位学生）");
+  });
 
   function updateHubBatchBar(totalSubs) {
     $("exBatchBar").style.display = hubBatchMode ? "flex" : "none";
@@ -981,7 +1029,8 @@
     e.target.value = "";
     if (!files.length) return;
     try {
-      const prepared = await DocParser.prepareStudentFiles(files, { pdfMode: "per_file" });
+      const pps = hubExam.pagesPerStudent ?? 1;
+      const prepared = await DocParser.prepareStudentFiles(files, { pdfMode: "per_file", pagesPerStudent: pps });
       await Pipeline.addSubmissions(hubExam.id, prepared);
       toast(`已加入 ${prepared.length} 份答卷到批改队列`);
       refreshHubList();
@@ -991,10 +1040,12 @@
   });
   $("exCamBtn").addEventListener("click", openCamera);
 
-  // ================= 批量连拍相机 =================
+  // ================= 批量连拍相机（支持单面 / 正反双面连拍） =================
   let camStream = null;
   let camAuto = true;
   let camCount = 0;
+  let camPagesPerStudent = 1;
+  let camPageBuf = [];
   let camLoopId = null;
   let camLastCheck = 0;
   let camStable = 0;
@@ -1003,15 +1054,32 @@
   let camCvReady = false;
   const camProbe = document.createElement("canvas");
 
+  function updateCamLabels() {
+    const pps = camPagesPerStudent >= 2 ? camPagesPerStudent : 1;
+    $("camSideToggle").textContent = pps === 2 ? "正反双面" : pps === 4 ? "4页/人" : "单面";
+    $("camCounter").textContent = pps >= 2 ? `已拍 ${camCount} 份 · 当前 ${camPageBuf.length}/${pps}页` : `已拍 ${camCount} 份`;
+  }
+
+  function flushCamBuffer() {
+    if (camPageBuf.length && hubExam) {
+      const blobs = [...camPageBuf];
+      camPageBuf = [];
+      camCount++;
+      Pipeline.addSubmissions(hubExam.id, [{ blobs }]);
+    }
+  }
+
   async function openCamera() {
     if (!hubExam) return;
     camCount = 0;
+    camPageBuf = [];
+    camPagesPerStudent = hubExam.pagesPerStudent === 2 || hubExam.pagesPerStudent === 4 ? hubExam.pagesPerStudent : 1;
     camStable = 0;
     camLastQuad = null;
     camCooldownUntil = 0;
-    $("camCounter").textContent = "本次已拍 0 张";
+    updateCamLabels();
     $("camAutoToggle").style.display = hubExam.mode === "sheet" ? "" : "none";
-    $("camAutoToggle").textContent = `自动抓拍：${camAuto ? "开" : "关"}`;
+    $("camAutoToggle").textContent = `自动：${camAuto ? "开" : "关"}`;
     $("camStatus").textContent = "正在打开相机…";
     $("cameraOverlay").classList.add("open");
 
@@ -1029,7 +1097,12 @@
       const v = $("camVideo");
       v.srcObject = camStream;
       await v.play();
-      $("camStatus").textContent = hubExam.mode === "sheet" ? "请将答题卡四角黑块完整放入镜头" : "对准试卷，点击底部快门拍照";
+      $("camStatus").textContent =
+        camPagesPerStudent === 2
+          ? "正反双面模式：请先拍第 1 位同学的【正面】"
+          : hubExam.mode === "sheet"
+            ? "请将答题卡四角黑块完整放入镜头"
+            : "对准试卷，点击底部快门拍照";
       camLoopId = requestAnimationFrame(cameraTick);
     } catch (err) {
       $("camStatus").textContent = "无法打开相机（需 HTTPS 或 localhost），可点左下角“相册多选”";
@@ -1037,6 +1110,7 @@
   }
 
   function closeCamera(silent = false) {
+    flushCamBuffer();
     if (camLoopId) cancelAnimationFrame(camLoopId);
     camLoopId = null;
     if (camStream) {
@@ -1053,9 +1127,15 @@
     closeCamera(true);
     $("exFileInput").click();
   });
+  $("camSideToggle").addEventListener("click", () => {
+    flushCamBuffer();
+    camPagesPerStudent = camPagesPerStudent === 2 ? 1 : 2;
+    updateCamLabels();
+    $("camStatus").textContent = camPagesPerStudent === 2 ? "已切正反双面：请先拍【正面】" : "已切单面模式：每拍 1 张算 1 位同学";
+  });
   $("camAutoToggle").addEventListener("click", () => {
     camAuto = !camAuto;
-    $("camAutoToggle").textContent = `自动抓拍：${camAuto ? "开" : "关"}`;
+    $("camAutoToggle").textContent = `自动：${camAuto ? "开" : "关"}`;
   });
   $("camShutterBtn").addEventListener("click", captureOneFrame);
 
@@ -1069,11 +1149,30 @@
     const flash = $("camFlash");
     flash.classList.add("on");
     setTimeout(() => flash.classList.remove("on"), 60);
-    camCount++;
-    $("camCounter").textContent = `本次已拍 ${camCount} 张`;
-    $("camStatus").textContent = `已拍第 ${camCount} 张，后台识别中… 请换下一张`;
     const blob = await OMR.canvasToBlob(c, "image/jpeg", 0.9);
-    Pipeline.addPhotos(hubExam.id, [blob]);
+    const pps = camPagesPerStudent >= 2 ? camPagesPerStudent : 1;
+    if (pps >= 2) {
+      camPageBuf.push(blob);
+      if (camPageBuf.length < pps) {
+        updateCamLabels();
+        $("camStatus").textContent =
+          pps === 2
+            ? "✓ 正面已拍！请翻到【反面】继续拍"
+            : `✓ 已拍第 ${camPageBuf.length}/${pps} 页，请继续拍下一页`;
+      } else {
+        const blobs = [...camPageBuf];
+        camPageBuf = [];
+        camCount++;
+        updateCamLabels();
+        $("camStatus").textContent = `✓ 第 ${camCount} 位正反面已入队列！请换下一位【正面】`;
+        Pipeline.addSubmissions(hubExam.id, [{ blobs }]);
+      }
+    } else {
+      camCount++;
+      updateCamLabels();
+      $("camStatus").textContent = `已拍第 ${camCount} 份，后台识别中… 请换下一张`;
+      Pipeline.addPhotos(hubExam.id, [blob]);
+    }
   }
 
   function cameraTick(ts) {
@@ -1194,7 +1293,12 @@
     }
     revPageIdx = Math.max(0, Math.min(pages.length - 1, revPageIdx));
     pager.style.display = pages.length > 1 ? "flex" : "none";
-    $("revPageInfo").textContent = `第 ${revPageIdx + 1} / ${pages.length} 页`;
+    $("revPageInfo").textContent =
+      pages.length === 2
+        ? revPageIdx === 0
+          ? "正面 (第 1 / 2 页)"
+          : "反面 (第 2 / 2 页)"
+        : `第 ${revPageIdx + 1} / ${pages.length} 页`;
     const blob = await Store.getImage(pages[revPageIdx]);
     if (!blob) {
       wrap.style.display = "none";
@@ -1449,6 +1553,15 @@
     renderReviewQuestions();
   });
   $("revBackBtn").addEventListener("click", () => go("exam", revExam.id));
+  $("revAddPageBtn").addEventListener("click", () => $("revAddPageFile").click());
+  $("revAddPageFile").addEventListener("change", async (e) => {
+    const files = [...e.target.files];
+    e.target.value = "";
+    if (!files.length || !revSub) return;
+    await Pipeline.appendPages(revSub.id, files);
+    toast(`已追加 ${files.length} 页反面/续页，正在重新合并评分…`);
+    await renderReview(revExam.id, revSub.id);
+  });
   $("revRetryBtn").addEventListener("click", async () => {
     await Pipeline.retry(revSub.id);
     toast("已重新加入识别队列");

@@ -57,9 +57,17 @@
           <div class="spacer"></div>
           <span class="badge badge-ok" id="upStuCountBadge">0 份</span>
         </div>
+        <div class="row" style="margin-bottom: 8px; gap: 6px; flex-wrap: wrap">
+          <div class="seg" id="upSideSeg">
+            <button type="button" class="active" data-pps="1">单面 1页</button>
+            <button type="button" data-pps="2">正反双面 2页</button>
+            <button type="button" data-pps="4">4页/人</button>
+            <button type="button" data-pps="0">全合1份</button>
+          </div>
+        </div>
         <div class="dropzone-compact" id="upStuZone">
           <div class="dropzone-title" id="upStuZoneTitle">📚 点击批量选择 或 拖入学生试卷</div>
-          <div class="dropzone-sub">支持多张答卷照片、学生 PDF、Word (.docx)、TXT</div>
+          <div class="dropzone-sub" id="upStuZoneSub">支持多张答卷照片、学生 PDF、Word (.docx)、TXT</div>
         </div>
         <input type="file" id="upStuFile" accept=".pdf,.docx,.txt,.md,image/*" multiple hidden />
         <div class="file-chip-list" id="upStuList"></div>
@@ -300,9 +308,14 @@
         <div class="bar-track"><div class="bar-fill" id="exQueueBar" style="width: 0%"></div></div>
       </div>
 
-      <div class="action-grid" style="margin-bottom: 10px">
+      <div class="action-grid" style="margin-bottom: 8px">
         <button class="btn btn-primary btn-sm" id="exUploadBtn">📂 传卷继续批</button>
         <button class="btn btn-primary btn-sm" id="exCamBtn">📷 拍照连拍</button>
+      </div>
+      <div class="row" style="margin-bottom: 10px; gap: 8px">
+        <span class="hint" style="margin: 0" id="exSideHint">当前按单面（每张=1人）批改</span>
+        <div class="spacer"></div>
+        <button type="button" class="btn btn-secondary btn-xs" id="exSideToggle">切换正反双面</button>
       </div>
       <div class="hub-tools-strip">
         <button type="button" class="hub-tool" id="exAnsBtn"><span class="ic">✓</span>标准答案</button>
@@ -359,10 +372,12 @@
           </div>
         </div>
         <div class="btn-row" style="margin-top: 10px">
-          <button class="btn btn-secondary btn-xs" id="revRetryBtn">重新识别整张</button>
-          <button class="btn btn-secondary btn-xs" id="revRetryLlmBtn">重跑 AI 手写</button>
-          <button class="btn btn-danger btn-xs" id="revDelBtn">删除此卷</button>
+          <button class="btn btn-secondary btn-xs" id="revAddPageBtn">+ 补传反面</button>
+          <button class="btn btn-secondary btn-xs" id="revRetryBtn">重识整卷</button>
+          <button class="btn btn-secondary btn-xs" id="revRetryLlmBtn">重跑 AI</button>
+          <button class="btn btn-danger btn-xs" id="revDelBtn">删除</button>
         </div>
+        <input type="file" id="revAddPageFile" accept="image/*" multiple hidden />
       </div>
 
       <div class="text-doc-box" id="revTextDoc" style="display: none"></div>
@@ -515,8 +530,9 @@
     <div class="overlay-full" id="cameraOverlay">
       <div class="cam-top">
         <button class="cam-pill" id="camCloseBtn">完成</button>
-        <div class="spacer" style="text-align: center; font-weight: 700" id="camCounter">本次已拍 0 张</div>
-        <button class="cam-pill" id="camAutoToggle">自动抓拍：开</button>
+        <div class="spacer" style="text-align: center; font-weight: 700; font-size: 13px" id="camCounter">已拍 0 份</div>
+        <button class="cam-pill" id="camSideToggle">单面</button>
+        <button class="cam-pill" id="camAutoToggle">自动：开</button>
       </div>
       <div class="cam-stage">
         <video id="camVideo" playsinline muted></video>

@@ -90,6 +90,28 @@
     return subs;
   }
 
+  /** 给已有答卷追加反面/续页图片，并立即重新用 AI 合并正反面评分 */
+  async function appendPages(subId, blobs) {
+    const sub = await Store.getSubmission(subId);
+    if (!sub) return null;
+    const ids = sub.pageIds && sub.pageIds.length ? [...sub.pageIds] : sub.photoId ? [sub.photoId] : [];
+    for (const b of blobs) {
+      const small = await shrinkBlob(b, 2600, 0.88);
+      ids.push(await Store.putImage(small));
+    }
+    sub.pageIds = ids;
+    if (!sub.photoId && ids[0]) sub.photoId = ids[0];
+    sub.warpedId = null;
+    sub.status = "llm";
+    sub.error = "";
+    sub.reviewed = false;
+    await Store.saveSubmission(sub);
+    emit(sub);
+    if (!llmQueue.includes(sub.id)) llmQueue.push(sub.id);
+    pumpLlm();
+    return sub;
+  }
+
   /** 恢复上次未完成的任务 */
   async function resume(examId) {
     const subs = await Store.getSubmissions(examId);
@@ -470,5 +492,5 @@
     return subs.length;
   }
 
-  window.Pipeline = { addPhotos, addSubmissions, resume, retry, retryLlm, retryAllLlm, regrade, regradeAll, queueStats, parseRoster, blobToDataUrl };
+  window.Pipeline = { addPhotos, addSubmissions, appendPages, resume, retry, retryLlm, retryAllLlm, regrade, regradeAll, queueStats, parseRoster, blobToDataUrl };
 })();
